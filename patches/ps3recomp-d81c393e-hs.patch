@@ -3924,9 +3924,20 @@ index 2ab88b8e..ee6dfe21 100644
  /* cellAudioOutConfigure(audioOut, config, option, waitForEvent) -- set the
   * audio output mode. We accept any config and report success (request id 0);
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 1d3c7272..b1daee88 100644
+index 1d3c7272..84a00da1 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
+@@ -1734,8 +1734,8 @@ s32 cellSpursAddWorkload(CellSpurs* spurs, CellSpursWorkloadId* wid,
+ 
+             /* wid out-param is guest BE */
+             vm_write32((u32)(uintptr_t)wid, i);
+-            printf("[cellSpurs] AddWorkload(wid=%u, pm=%p, size=%u)\n",
+-                   i, pm, sizePm);
++            printf("[cellSpurs] AddWorkload(wid=%u, pm=%p, size=%u, data=0x%016llX)\n",
++                   i, pm, sizePm, (unsigned long long)s_workloads[i].data);
+             spurs_api_unlock(si);
+             return CELL_OK;
+         }
 @@ -3109,11 +3109,30 @@ s32 cellSpursJobGuardReset(u64 guard_ea)
   * chain then gives up this pass rather than spinning the walker thread
   * forever). An unknown guard opens immediately -- a chain guarded by something
@@ -12104,10 +12115,51 @@ index 76fc1973..d7d4254b 100644
        else fprintf(stderr, "[fs] open '%s' -> fd %d\n", gpath, fd); }
      if (ps3_env_once("PS3_FSLOG_BT") && strstr(gpath, ".usm")) {
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index 341b7105..25916fdb 100644
+index 341b7105..4e13431d 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
-@@ -3485,6 +3485,17 @@ extern "C" void lv2_syscall(ppu_context* ctx)
+@@ -3464,8 +3464,38 @@ extern "C" void lv2_syscall(ppu_context* ctx)
+     case 352: {   /* sys_memory_get_user_memory_size(sys_memory_info_t* info)
+                    * info = { u32 total_user_memory; u32 available_user_memory } */
+         uint32_t info = (uint32_t)ctx->gpr[3];
+-        if (info) { vm_write32(info + 0, 0x10000000u);   /* 256 MB total */
+-                    vm_write32(info + 4, 0x0C000000u); } /* 192 MB available */
++        /* PS3_MEM_TRUTH=1: the console's numbers, not the historical 256/192
++         * constants. Titles size their heap from the GAP (total-avail): with
++         * the constants the gap reads 64 MB and Heavenly Sword sized its heap
++         * at 137 MB -- the small-object arenas then exhausted mid-load and
++         * the level loader died on a null alloc (RPCS3 on the same disc: gap
++         * 20.69 MB, heap 180.31 MB, the game ships and runs). Total is the
++         * console's 208 MB less containers (they come off the total, as
++         * RPCS3 reports); the gap is the ELF's PT_LOAD footprint, each
++         * segment rounded to its 64 KB page, plus everything charged to the
++         * default pool. */
++        static int s_truth = -1;
++        if (s_truth < 0) s_truth = getenv("PS3_MEM_TRUTH") ? 1 : 0;
++        if (info) {
++            if (s_truth) {
++                extern uint32_t ppu_elf_footprint(void);
++                extern uint32_t sys_memory_default_used(void);
++                extern uint32_t sys_memory_container_bytes(void);
++                uint32_t cont  = sys_memory_container_bytes();
++                uint32_t pool  = sys_memory_default_used();
++                uint32_t total = 0x0D000000u - cont;
++                uint32_t used  = (pool > cont ? pool - cont : 0)
++                               + ppu_elf_footprint();
++                uint32_t avail = total > used ? total - used : 0;
++                vm_write32(info + 0, total);
++                vm_write32(info + 4, avail);
++                fprintf(stderr, "[sys_memory] get_user_memory_size: total=0x%X"
++                        " avail=0x%X (elf=0x%X pool=0x%X cont=0x%X)\n",
++                        total, avail, ppu_elf_footprint(), pool, cont);
++            } else {
++                vm_write32(info + 0, 0x10000000u);   /* 256 MB total */
++                vm_write32(info + 4, 0x0C000000u); } /* 192 MB available */
++        }
+         ctx->gpr[3] = 0;
+         return;
+     }
+@@ -3485,6 +3515,17 @@ extern "C" void lv2_syscall(ppu_context* ctx)
          uint32_t start  = (uint32_t)ctx->gpr[3];
          uint32_t mem_id = (uint32_t)ctx->gpr[4];
          uint32_t outp   = (uint32_t)ctx->gpr[6];
@@ -12125,16 +12177,23 @@ index 341b7105..25916fdb 100644
          uint32_t size = ps3_mmapper_block_size(mem_id);
          if (!size) size = 0x100000u;
          uint32_t va = 0;
-@@ -3712,6 +3723,8 @@ extern "C" void lv2_syscall(ppu_context* ctx)
+@@ -3712,6 +3753,15 @@ extern "C" void lv2_syscall(ppu_context* ctx)
      }
  }
  
 +extern "C" { uint32_t g_ps3_ro_image_lo, g_ps3_ro_image_hi; }
 +
++/* The ELF's own footprint: every PT_LOAD's memsz rounded up to its 64 KB page,
++ * charged the way lv2 does. Feeds sys_memory_get_user_memory_size's available
++ * number under PS3_MEM_TRUTH (titles size their heaps from the total-avail
++ * gap; see the case-352 note in the lv2 dispatch above). */
++static uint32_t g_ppu_elf_footprint = 0;
++extern "C" uint32_t ppu_elf_footprint(void) { return g_ppu_elf_footprint; }
++
  /* ---------------------------------------------------------------------------
   * Minimal big-endian ELF64 loader: copies PT_LOAD segments into vm_base at
   * their vaddrs and zero-fills BSS (memsz > filesz). Returns e_entry (an OPD
-@@ -3820,6 +3833,13 @@ extern "C" uint32_t ppu_load_elf(const char* path)
+@@ -3820,10 +3870,23 @@ extern "C" uint32_t ppu_load_elf(const char* path)
          if (p_memsz > p_filesz)
              memset(vm_base + (uint32_t)p_vaddr + (uint32_t)p_filesz, 0, (size_t)(p_memsz - p_filesz));
          g_ppu_image_ranges.push_back({p_vaddr, p_vaddr + (p_memsz > p_filesz ? p_memsz : p_filesz)});
@@ -12145,9 +12204,19 @@ index 341b7105..25916fdb 100644
 +            g_ps3_ro_image_lo = (uint32_t)p_vaddr;
 +            g_ps3_ro_image_hi = (uint32_t)(p_vaddr + p_memsz);
 +        }
++        /* Truthful sys_memory_get_user_memory_size (PS3_MEM_TRUTH): this
++         * segment's share of the process footprint, rounded to its 64 KB
++         * page exactly as lv2 charges PT_LOAD memsz. */
++        g_ppu_elf_footprint += (uint32_t)((p_memsz + 0xFFFFull) & ~0xFFFFull);
          loaded++;
      }
      free(file);
+     fprintf(stderr, "[ppu] loaded %d PT_LOAD segments, entry OPD 0x%08X\n", loaded, entry);
++    fprintf(stderr, "[ppu] ELF footprint (PT_LOAD, 64K-rounded) = 0x%X (%.2f MB)\n",
++            g_ppu_elf_footprint, g_ppu_elf_footprint / 1048576.0);
+ 
+     /* Arm PPU_GUARD_EA here as well as in lv2_syscall. The syscall path only
+      * runs once the guest CRT is already going, which misses anything the CRT
 diff --git a/runtime/ppu/ppu_sysprx.cpp b/runtime/ppu/ppu_sysprx.cpp
 index accd47d9..a009945e 100644
 --- a/runtime/ppu/ppu_sysprx.cpp
@@ -12818,7 +12887,7 @@ index a5cdd430..d67da4ef 100644
   * sys_fs_read
   *
 diff --git a/runtime/syscalls/sys_memory.c b/runtime/syscalls/sys_memory.c
-index 3f4ffcd9..fbabda71 100644
+index 3f4ffcd9..af255b14 100644
 --- a/runtime/syscalls/sys_memory.c
 +++ b/runtime/syscalls/sys_memory.c
 @@ -4,6 +4,7 @@
@@ -12829,7 +12898,37 @@ index 3f4ffcd9..fbabda71 100644
  #include <string.h>
  #include "../../include/ps3emu/log_first.h"   /* relative: tools/test_*memory*.py compile this file alone */
  
-@@ -378,27 +379,54 @@ int64_t sys_memory_container_get_size(ppu_context* ctx)
+@@ -210,6 +211,29 @@ int64_t sys_memory_get_user_memory_size(ppu_context* ctx)
+     return CELL_OK;
+ }
+ 
++/* Truthful lv2 numbers for ppu_loader's sys_memory_get_user_memory_size
++ * dispatch (PS3_MEM_TRUTH): the default pool's charged bytes (container
++ * creations included) and the container totals, which come off the lv2
++ * total the way RPCS3 reports them. */
++uint32_t sys_memory_default_used(void)
++{
++    bump_lock();
++    uint32_t v = s_total_allocated;
++    bump_unlock();
++    return v;
++}
++
++uint32_t sys_memory_container_bytes(void)
++{
++    uint32_t s = 0;
++    bump_lock();
++    for (int i = 0; i < SYS_MEMORY_CONTAINER_MAX; i++)
++        if (g_sys_mem_containers[i].active)
++            s += g_sys_mem_containers[i].total_size;
++    bump_unlock();
++    return s;
++}
++
+ /* ---------------------------------------------------------------------------
+  * sys_memory_get_page_attribute (syscall 351 / 0x15F)
+  *
+@@ -378,27 +402,54 @@ int64_t sys_memory_container_get_size(ppu_context* ctx)
   * -----------------------------------------------------------------------*/
  /* Mapper reservation and legacy direct mapping share their own cursor.
   * Called with the allocator lock held. */
@@ -12887,7 +12986,7 @@ index 3f4ffcd9..fbabda71 100644
      }
      if (!size || addr + size > SYS_MAPPER_END || vm_commit((uint32_t)addr, (uint32_t)size) != CELL_OK)
          return 0;
-@@ -418,12 +446,15 @@ int64_t sys_mmapper_allocate_address(ppu_context* ctx)
+@@ -418,12 +469,15 @@ int64_t sys_mmapper_allocate_address(ppu_context* ctx)
      int slot = -1;
      for (int i = 0; i < SYS_MEMORY_ALLOC_MAX; ++i)
          if (!s_mapper_reservations[i].start) { slot = i; break; }
@@ -12904,7 +13003,7 @@ index 3f4ffcd9..fbabda71 100644
      if (!addr) return (int64_t)(int32_t)CELL_ENOMEM;
      if (out) write_be32(out, addr);
      return CELL_OK;
-@@ -458,6 +489,26 @@ int64_t sys_mmapper_search_map_address(uint32_t start, uint32_t size, uint32_t*
+@@ -458,6 +512,26 @@ int64_t sys_mmapper_search_map_address(uint32_t start, uint32_t size, uint32_t*
      bump_unlock(); return CELL_OK;
  }
  
@@ -12931,7 +13030,7 @@ index 3f4ffcd9..fbabda71 100644
  /* ---------------------------------------------------------------------------
   * sys_mmapper_free_address
   *
-@@ -538,7 +589,7 @@ int64_t sys_mmapper_allocate_memory(ppu_context* ctx)
+@@ -538,7 +612,7 @@ int64_t sys_mmapper_allocate_memory(ppu_context* ctx)
          return (int64_t)(int32_t)CELL_EINVAL;
  
      bump_lock();

@@ -526,6 +526,15 @@ static void hs_defaults(void)
      *     Spanish and Italian only, and told Portuguese it showed German.
      *     English unless the environment says otherwise (PS3_LANG=fr...). */
     setenv("PS3_LANG", "en", 0);
+    /* PS3_MEM_TRUTH  sys_memory_get_user_memory_size answers the console's
+     *     numbers (total 208 MB less containers, avail less the ELF's
+     *     PT_LOAD footprint and the default pool's charges) instead of the
+     *     historical 256/192 MB constants. This title sizes its heap from
+     *     the total-avail gap: the constants made the gap read 64 MB, its
+     *     heap came out 137 MB instead of the console's 180 MB, and the
+     *     small-object arenas exhausted during the ch0 load (black screen
+     *     after the prologue's first battle). */
+    setenv("PS3_MEM_TRUTH", "1", 0);
 }
 
 int main(int argc, char** argv)
