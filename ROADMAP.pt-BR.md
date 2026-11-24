@@ -2,34 +2,27 @@
 
 🌐 [English](ROADMAP.md) · **Português (BR)**
 
-## Agora: o boot para numa tela preta
+## Feito
 
-Depois das primeiras 18 entradas do `global.wad` o jogo não pede mais nada
-ao FIOS e segue apresentando frames pretos. O laço principal
-(`func_004F0AD4`) chama a atualização por frame de um estado
-(`func_00776080`) a cada frame; algum estado não avança. Ainda não chamados
-nesse ponto: `cellAudioInit`, `cellSysCacheMount`,
-`cellGameDataCheckCreate2`, o save.
+- [x] Boot pela CRT (seis TOCs: todo stub de troca de TOC vira função).
+- [x] Policy module do WWS Job Manager com lift e rodando.
+- [x] Timebase lido via `mfspr` (logos e toda transição temporizada).
+- [x] Mixer SPU do FMOD Ex: lift simples, `receive_event` atendido; som.
+- [x] Instalação dos dados do jogo no HDD e o cache do sistema.
+- [x] Tela de título, **menu principal**, vídeo de demonstração do menu,
+      cinemática de abertura do prólogo e primeira batalha.
 
-Descartado, cada um com uma execução:
+## Agora
 
-- [x] Um sinal perdido em `sys_cond` (`PS3_COND_SPURIOUS_MS`, agora também
-      fora do Windows: nada mudou).
-- [x] Uma tela esperando botão (START e X em script: nada mudou).
-- [x] Jobs de SPU pendentes: o PPU nunca registra uma lista de jobs no WWS
-      Job Manager (o bloco de controle em `0x10327A00` só é escrito na
-      inicialização).
-- [x] O RSX: os fences (`SET_REFERENCE`) avançam a cada frame.
-
-Próximos:
-
-- [ ] Achar a condição que o estado parado consulta (o que ele lê a cada
-      frame, e quem deveria ter escrito).
-- [ ] Módulos de job do WWS (`*_spu_ps3.mod` no `global.wad`): despejar e
-      fazer o lift com o `lift_jobmods.py` do toolkit quando o jogo enfileirar
+- [ ] Tela preta depois da primeira batalha do prólogo: um vídeo Bink e a
+      carga da fase seguinte (escritas na página nula em `func_00A2003C`
+      durante a carga de `levels/ch0`).
+- [ ] A saída do mixer do FMOD num reinício de áudio dispara o limite de
+      profundidade de chamadas lifted (`0x1C5A8`); inofensivo até aqui.
+- [ ] Módulos de job do WWS (`*_spu_ps3.mod`): lift quando o jogo enfileirar
       jobs.
-- [ ] Áudio (FMOD Ex em SPU, como no Afro Samurai; ATRAC3 pelo `cellAtrac`).
-- [ ] Vídeos Bink.
+- [ ] Controles: layout de teclado para um jogo de combate, e uma sessão com
+      controle.
 
 ## Depois
 

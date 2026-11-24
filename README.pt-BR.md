@@ -12,9 +12,16 @@ v0.20.0, com a estrutura, as ferramentas e o patch de toolkit do
 [port do Afro Samurai](https://github.com/erikomis/afro-samurai-recomp) do
 autor.
 
+| | |
+| --- | --- |
+| [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Menu principal: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>O menu principal | [<img src="docs/screenshots/04-prologue-army.png" width="420" alt="O exército de Bohan avançando na cinemática do prólogo">](docs/screenshots/04-prologue-army.png)<br>A abertura do prólogo, em tempo real |
+| [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko no campo de batalha do prólogo">](docs/screenshots/03-prologue-battle.png)<br>Nariko na primeira batalha | [<img src="docs/screenshots/02-attract-video.png" width="420" alt="O vídeo de demonstração do menu">](docs/screenshots/02-attract-video.png)<br>O vídeo de demonstração do menu (Bink) |
+
 > [!WARNING]
-> **Trabalho bem no começo. O jogo ainda não chega a um menu.** Ele inicia,
-> roda o laço de frames e começa a carregar, e então fica numa tela preta.
+> **Trabalho em andamento.** O jogo chega ao menu principal, instala os dados
+> e começa o prólogo com som; a primeira batalha é renderizada. Ainda não foi
+> jogado do começo ao fim, e a tela fica preta depois da primeira batalha do
+> prólogo (veja o roadmap).
 > Não há releases: você compila a partir do seu próprio disco. Só macOS com
 > Apple silicon. O que falta está no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
@@ -25,13 +32,14 @@ autor.
 
 ## Estado
 
-Em 24/11/2026: boot → CRT e construtores estáticos → FIOS (o I/O de
-arquivos da Sony) → SPURS com cinco SPUs e o policy module do WWS Job
-Manager rodando → GCM em 1280×720 → as threads do jogo → `game.config`,
-`territory.config` e as primeiras 18 entradas do `global.wad` → o laço
-principal apresenta frames, pretos.
+Em 24/11/2026: boot → logos → o aviso de autosave → a instalação dos dados
+do jogo no HDD (1,6 GB) e o cache → a tela de título → **o menu
+principal** → Start New Game → o prólogo: a cinemática de abertura em tempo
+real e a primeira batalha da Nariko são renderizadas, e o mixer SPU do FMOD
+toca o som. Depois disso a tela fica preta (um vídeo e a carga de uma fase
+ainda por corrigir).
 
-Duas coisas que este jogo precisou e nenhum port anterior precisou:
+Coisas que este jogo precisou e nenhum port anterior precisou:
 
 - **Seis TOCs.** O EBOOT foi linkado com seis áreas de TOC e 4.888 stubs do
   linker que trocam entre elas. Um desses stubs, fora de qualquer descritor
@@ -43,7 +51,13 @@ Duas coisas que este jogo precisou e nenhum port anterior precisou:
   EBOOT, não um ELF. O `tools/lift_pm.py` o recorta, confere o fingerprint e
   faz o lift (vindo do port do Resistance 3).
 
-O que se sabe sobre o travamento está no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
+- **O timebase lido via `mfspr`.** O compilador de 2007 lê o timebase como
+  `mfspr rX, 268` em vez de `mftb`; o lifter descartava a instrução, o
+  relógio do jogo não andava e o fade do primeiro logo ficava em 0 para
+  sempre. Corrigido no lifter do toolkit.
+- **`sys_spu_thread_receive_event`.** O FMOD Ex roda o mixer numa thread SPU
+  raw que espera trabalho com `stop 0x110`; o toolkit não atendia isso em
+  threads lifted, e a tela de título travava atrás do mutex do FMOD.
 
 ## Compilando
 
