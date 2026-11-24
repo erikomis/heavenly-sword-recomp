@@ -1,34 +1,63 @@
 # The port's default controls (PS3_INPUT_MAP; tools/run.sh and the launcher
 # pass this file until the player makes their own). Format: the toolkit's
-# libs/input/pad_input_map.h. Heavenly Sword is played with a pad, so this is
-# the keyboard-as-a-pad layout the port has always had, not the toolkit's
-# first-person default: the arrows move (d-pad and left stick), no mouse camera.
+# libs/input/pad_input_map.h. A controller (DualSense, Xbox) needs nothing
+# here: its buttons map by position.
+#
+# Heavenly Sword is a third-person melee game, so the keyboard layout is the
+# usual PC action one: the left hand moves and holds the stances, the right
+# hand attacks on J/I/K/L laid out like the pad's face buttons (I on top,
+# J left, L right, K bottom), and the mouse turns the camera and attacks.
+#
+#   W A S D        left stick (move; menus too)
+#   arrow keys     right stick (camera), as well as the mouse
+#   J / I          square (speed attack) / triangle (kick, power attack)
+#   K, Space       cross (jump, confirm)
+#   L              circle (grab, counter, back)
+#   Q / E          L1 (range stance) / R1 (power stance)
+#   Z / C          L2 / R2
+#   F / R          L3 / R3
+#   1 2 3 4        d-pad up / down / left / right
+#   Return / Tab   start / select
+#   mouse          camera (click to capture, Escape releases);
+#                  left button square, right button triangle
+#
+# F1 (or Cmd+,) opens the port's in-game menu, where the bindings can be
+# changed; Escape also releases a captured mouse.
 
 [keyboard]
-cross    = "Z"
-circle   = "X"
-square   = "A"
-triangle = "S"
+cross    = "K, Space"
+circle   = "L"
+square   = "J"
+triangle = "I"
 l1       = "Q"
-r1       = "W"
-l2       = "1"
-r2       = "2"
-l3       = ""
-r3       = ""
+r1       = "E"
+l2       = "Z"
+r2       = "C"
+l3       = "F"
+r3       = "R"
 start    = "Return"
 select   = "Tab"
-up       = "Up"
-down     = "Down"
-left     = "Left"
-right    = "Right"
-ls_up    = "Up"
-ls_down  = "Down"
-ls_left  = "Left"
-ls_right = "Right"
-rs_up    = ""
-rs_down  = ""
-rs_left  = ""
-rs_right = ""
+up       = "1"
+down     = "2"
+left     = "3"
+right    = "4"
+ls_up    = "W"
+ls_down  = "S"
+ls_left  = "A"
+ls_right = "D"
+rs_up    = "Up"
+rs_down  = "Down"
+rs_left  = "Left"
+rs_right = "Right"
+
+[mouse_buttons]
+square   = "Left"
+triangle = "Right"
 
 [mouse]
-camera = false
+camera      = true
+sensitivity = 1.0
+invert_x    = false
+invert_y    = false
+deadzone    = 30
+capture     = true
