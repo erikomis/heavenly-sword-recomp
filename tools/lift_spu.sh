@@ -33,14 +33,16 @@ typeset -A SPU_CODE_END
 # SPU_CODE_END[spu_00NN]=0x....
 
 # Extra lifter options per image.
-#   spu_0001  FMOD Ex's mixer overlays its DSP/codec plugins into local store
-#             and calls them with bisl; a plugin returns into the middle of a
-#             mixer function. The Afro Samurai port (same FMOD Ex) needed every
-#             call's return address as an entry (--return-entries) and
-#             straight-line code kept in one function (--merge-chunks), or the
-#             return resumed at the wrong lifted entry.
+#   spu_0001  FMOD Ex's mixer is lifted plainly. The Afro Samurai port (also
+#             FMOD Ex) needed --return-entries --merge-chunks for its plugin
+#             overlays; here they made the mixer recurse on itself at 0x1C440
+#             (return to 0x1C458) until the lifted-call depth guard halted the
+#             SPU at boot, and FMOD then held its mutex for good -- the main
+#             thread blocked in sys_mutex_lock on the game-data restore
+#             screen. HS_SPU1_EXTRA="--return-entries --merge-chunks" brings
+#             the Afro options back for comparison.
 typeset -A SPU_EXTRA
-SPU_EXTRA[spu_0001]="--return-entries --merge-chunks"
+SPU_EXTRA[spu_0001]="${HS_SPU1_EXTRA:-}"
 
 mkdir -p "$SPU"
 for elf in "$IMG"/spu_*.elf; do
