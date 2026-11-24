@@ -12491,7 +12491,7 @@ index accd47d9..a009945e 100644
 +    ps3_hle_register_ctx(ps3_compute_nid("sys_mmapper_free_memory"),    "sys_mmapper_free_memory",    sys_mmapper_free_memory_tracked);
  }
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 623f285b..04234a18 100644
+index 623f285b..1c899cde 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -40,6 +40,8 @@
@@ -12503,7 +12503,7 @@ index 623f285b..04234a18 100644
  
  #ifdef __cplusplus
  extern "C" {
-@@ -234,6 +236,42 @@ void spu_stop(spu_context* ctx)
+@@ -234,6 +236,55 @@ void spu_stop(spu_context* ctx)
      static int s_halt = -1;
      if (s_halt < 0) s_halt = getenv("YDKJ_STOP_HALT") ? 1 : 0;
      ctx->status = SPU_STATUS_STOPPED_BY_STOP;
@@ -12523,12 +12523,25 @@ index 623f285b..04234a18 100644
 +            ctx->ch_out_mbox.count = 0;
 +            extern int64_t sys_event_queue_receive(ppu_context* ctx);
 +            ppu_context c;
-+            memset(&c, 0, sizeof c);
-+            c.gpr[3] = q;           /* queue id */
-+            c.gpr[4] = 0;           /* event out: the registers carry it */
-+            c.gpr[5] = 0;           /* no timeout */
-+            c.thread_id = 0x7F000000u | (ctx->spu_id & 0xFFFFu);
-+            const int64_t rc = sys_event_queue_receive(&c);
++            int64_t rc;
++            /* Wait in slices, not forever: lv2 stops a thread blocked here when
++             * its group is terminated, and the FMOD mixer sits on this call
++             * whenever it is idle. An unbounded wait left the thread running,
++             * so sys_spu_thread_group_destroy refused with EBUSY and FMOD's
++             * restart rebuilt its DSP graph on a half torn-down state. */
++            for (;;) {
++                memset(&c, 0, sizeof c);
++                c.gpr[3] = q;           /* queue id */
++                c.gpr[4] = 0;           /* event out: the registers carry it */
++                c.gpr[5] = 20000;       /* 20 ms slice */
++                c.thread_id = 0x7F000000u | (ctx->spu_id & 0xFFFFu);
++                rc = sys_event_queue_receive(&c);
++                if ((uint32_t)rc != 0x8001000Bu) break;   /* CELL_ETIMEDOUT */
++                if (ctx->stop_request) {
++                    ctx->status = SPU_STATUS_STOPPED;
++                    spu_halt(ctx);
++                }
++            }
 +            const uint32_t r3 = (uint32_t)rc;   /* the handler's status; c.gpr[3] still holds the queue id */
 +            ctx->rcv_evt[0] = r3;
 +            ctx->rcv_evt[1] = (uint32_t)c.gpr[5];
@@ -12546,7 +12559,7 @@ index 623f285b..04234a18 100644
      if (s_halt) spu_halt(ctx);
  }
  
-@@ -2331,6 +2369,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
+@@ -2331,6 +2382,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
                  (unsigned)bits, wobj); }
  }
  
@@ -12593,7 +12606,7 @@ index 623f285b..04234a18 100644
  void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by the pure interpreter (spu_interp.c) */
  {
      uint32_t raw = ctx->gpr[3]._u32[0];
-@@ -2449,16 +2527,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2449,16 +2540,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
              extern void spu_taskset_parked_add(uint32_t, uint32_t, uint32_t);
              extern void spu_taskset_parked_del(uint32_t, uint32_t);
              extern int spu_taskset_consume_wake(uint32_t);
@@ -12638,7 +12651,7 @@ index 623f285b..04234a18 100644
              spu_ef_deliver_owed(ctx, wobj);
          }
          ctx->gpr[3]._u32[0] = 0;
-@@ -2969,6 +3074,15 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2969,6 +3087,15 @@ void spu_indirect_branch(spu_context* ctx)
                if (PS3_LOG_FIRST(_n, 8))
                    fprintf(stderr, "[spu] img=%d interpreting unlifted LS 0x%05X "
                            "(runtime-loaded code)\n", ctx->image_id, p);
@@ -12771,10 +12784,61 @@ index 4e2fc51f..9d5b4fb1 100644
      { static int _n = 0;
        if (PS3_LOG_FIRST(_n, 4))
 diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
-index 6879b0ea..165db691 100644
+index 6879b0ea..c5009c9d 100644
 --- a/runtime/syscalls/lv2_register.c
 +++ b/runtime/syscalls/lv2_register.c
-@@ -2501,6 +2501,45 @@ static int64_t sys_spu_thread_stub(ppu_context* ctx)
+@@ -1420,12 +1420,49 @@ static int64_t sys_spu_thread_group_terminate_handler(ppu_context* ctx)
+     uint32_t id     = (uint32_t)ctx->gpr[3];
+     int32_t  status = (int32_t)ctx->gpr[4];
+     spu_group_t* g = spu_find_group(id);
++    int left = 0;
+     if (g) {
+         g->state = SPU_GROUP_STATE_STOPPED;
+         g->cause = SPU_GROUP_CAUSE_TERMINATED;
+         g->exit_status = status;
++        /* lv2 stops every thread of the group before this returns. Only
++         * marking the group stopped left a lifted worker running on its host
++         * thread -- the FMOD mixer, idle in sys_spu_thread_receive_event --
++         * so the destroy that follows refused with EBUSY and the middleware
++         * restarted on top of a group that never went away. Ask each live
++         * lifted context to stop (it halts at its next channel operation or
++         * receive slice) and wait for the host threads to leave. A thread
++         * running its own image keeps its context in sctx (group_start's
++         * LIFTED path; the FMOD mixer runs there), a registry worker publishes
++         * a stack context as live_ctx. Fallback handlers with neither are left
++         * as they were. */
++        extern void spu_ch_wake(spu_context* ctx);
++        for (int i = 0; i < 8 && i < (int)g->num_threads; i++) {
++            uint32_t idx = g->thread_indices[i];
++            if (idx >= MAX_SPU_THREADS) continue;
++            spu_thread_t* t = &s_spu_threads[idx];
++            spu_context* lc = t->live_ctx ? (spu_context*)t->live_ctx : t->sctx;
++            if (t->in_use && t->running && lc) {
++                lc->stop_request = 1;
++                spu_ch_wake(lc);
++            }
++        }
++        const uint64_t t0 = GetTickCount64();
++        for (;;) {
++            left = 0;
++            for (int i = 0; i < 8 && i < (int)g->num_threads; i++) {
++                uint32_t idx = g->thread_indices[i];
++                if (idx < MAX_SPU_THREADS && s_spu_threads[idx].in_use &&
++                    *(volatile int*)&s_spu_threads[idx].running &&
++                    (s_spu_threads[idx].live_ctx || s_spu_threads[idx].sctx))
++                    left++;
++            }
++            if (!left || GetTickCount64() - t0 >= 1000) break;
++            Sleep(1);
++        }
+     }
+-    fprintf(stderr, "[SPU] group_terminate id=0x%X status=%d\n", id, status);
++    fprintf(stderr, "[SPU] group_terminate id=0x%X status=%d%s\n", id, status,
++            left ? " (a thread did not stop)" : "");
+     fflush(stderr);
+     ctx->gpr[3] = 0;
+     return 0;
+@@ -2501,6 +2538,45 @@ static int64_t sys_spu_thread_stub(ppu_context* ctx)
      return 0;
  }
  
@@ -12820,7 +12884,7 @@ index 6879b0ea..165db691 100644
  
  
  /* sys_usbd_receive_event (540) -- a BLOCKING receive, not a poll.
-@@ -2648,8 +2687,8 @@ void lv2_register_all_syscalls(lv2_syscall_table* tbl)
+@@ -2648,8 +2724,8 @@ void lv2_register_all_syscalls(lv2_syscall_table* tbl)
      lv2_syscall_register(tbl, SYS_SPU_THREAD_SET_SPU_CFG,    sys_spu_thread_set_spu_cfg_handler);
      lv2_syscall_register(tbl, SYS_SPU_THREAD_GET_SPU_CFG,    sys_spu_thread_get_spu_cfg_handler);
      lv2_syscall_register(tbl, SYS_SPU_THREAD_WRITE_SPU_MB,  sys_spu_thread_write_spu_mb_handler);
