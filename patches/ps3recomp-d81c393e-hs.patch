@@ -12422,10 +12422,62 @@ index accd47d9..a009945e 100644
 +    ps3_hle_register_ctx(ps3_compute_nid("sys_mmapper_free_memory"),    "sys_mmapper_free_memory",    sys_mmapper_free_memory_tracked);
  }
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 623f285b..555bb730 100644
+index 623f285b..04234a18 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
-@@ -2331,6 +2331,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
+@@ -40,6 +40,8 @@
+ #include <time.h>
+ #include "../platform/win32_compat.h"
+ #include "ps3emu/log_first.h"
++#include <string.h>
++#include "../ppu/ppu_context.h"   /* receive_event: a synthetic context for sys_event_queue_receive */
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -234,6 +236,42 @@ void spu_stop(spu_context* ctx)
+     static int s_halt = -1;
+     if (s_halt < 0) s_halt = getenv("YDKJ_STOP_HALT") ? 1 : 0;
+     ctx->status = SPU_STATUS_STOPPED_BY_STOP;
++    /* stop 0x110 = sys_spu_thread_receive_event. The SPU has written the
++     * spuq number to its outbound mailbox; lv2 blocks the thread on the queue
++     * bound to that number (sys_spu_thread_bind_queue) and answers with four
++     * inbound-mailbox words {CELL_OK, data1, data2, data3}, after which the SPU
++     * runs on past the stop. With no service here a lifted thread just spun
++     * on the call. SPU_RECEIVE_EVENT=0 leaves it unserviced, as before. */
++    if (ctx->stop_code == 0x110u && ctx->ch_out_mbox.count && ctx->rcv_evt_n == 0) {
++        static int s_on = -1;
++        if (s_on < 0) { const char* e = getenv("SPU_RECEIVE_EVENT"); s_on = !(e && e[0] == '0'); }
++        extern uint32_t spu_thread_bound_queue(uint32_t tid, uint32_t num);
++        const uint32_t num = ctx->ch_out_mbox.value;
++        const uint32_t q = s_on ? spu_thread_bound_queue(ctx->spu_id, num) : 0;
++        if (q) {
++            ctx->ch_out_mbox.count = 0;
++            extern int64_t sys_event_queue_receive(ppu_context* ctx);
++            ppu_context c;
++            memset(&c, 0, sizeof c);
++            c.gpr[3] = q;           /* queue id */
++            c.gpr[4] = 0;           /* event out: the registers carry it */
++            c.gpr[5] = 0;           /* no timeout */
++            c.thread_id = 0x7F000000u | (ctx->spu_id & 0xFFFFu);
++            const int64_t rc = sys_event_queue_receive(&c);
++            const uint32_t r3 = (uint32_t)rc;   /* the handler's status; c.gpr[3] still holds the queue id */
++            ctx->rcv_evt[0] = r3;
++            ctx->rcv_evt[1] = (uint32_t)c.gpr[5];
++            ctx->rcv_evt[2] = (uint32_t)c.gpr[6];
++            ctx->rcv_evt[3] = (uint32_t)c.gpr[7];
++            ctx->rcv_evt_i = 0;
++            ctx->rcv_evt_n = 4;
++            { static int n = 0; if (n < 6) { n++;
++                fprintf(stderr, "[SPU] tid=0x%X receive_event spuq=%u queue=0x%X -> %08X %08X %08X %08X\n",
++                        ctx->spu_id, num, q, ctx->rcv_evt[0], ctx->rcv_evt[1], ctx->rcv_evt[2], ctx->rcv_evt[3]); } }
++            ctx->status = SPU_STATUS_RUNNING;
++            return;
++        }
++    }
+     if (s_halt) spu_halt(ctx);
+ }
+ 
+@@ -2331,6 +2369,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
                  (unsigned)bits, wobj); }
  }
  
@@ -12472,7 +12524,7 @@ index 623f285b..555bb730 100644
  void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by the pure interpreter (spu_interp.c) */
  {
      uint32_t raw = ctx->gpr[3]._u32[0];
-@@ -2449,16 +2489,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2449,16 +2527,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
              extern void spu_taskset_parked_add(uint32_t, uint32_t, uint32_t);
              extern void spu_taskset_parked_del(uint32_t, uint32_t);
              extern int spu_taskset_consume_wake(uint32_t);
@@ -12517,7 +12569,7 @@ index 623f285b..555bb730 100644
              spu_ef_deliver_owed(ctx, wobj);
          }
          ctx->gpr[3]._u32[0] = 0;
-@@ -2969,6 +3036,15 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2969,6 +3074,15 @@ void spu_indirect_branch(spu_context* ctx)
                if (PS3_LOG_FIRST(_n, 8))
                    fprintf(stderr, "[spu] img=%d interpreting unlifted LS 0x%05X "
                            "(runtime-loaded code)\n", ctx->image_id, p);
@@ -12649,6 +12701,67 @@ index 4e2fc51f..9d5b4fb1 100644
  
      { static int _n = 0;
        if (PS3_LOG_FIRST(_n, 4))
+diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
+index 6879b0ea..165db691 100644
+--- a/runtime/syscalls/lv2_register.c
++++ b/runtime/syscalls/lv2_register.c
+@@ -2501,6 +2501,45 @@ static int64_t sys_spu_thread_stub(ppu_context* ctx)
+     return 0;
+ }
+ 
++/* sys_spu_thread_bind_queue(id, spuq, spuq_num) / _unbind_queue(id, spuq_num):
++ * the queue an SPU thread receives from with sys_spu_thread_receive_event
++ * (stop 0x110, spuq_num written to its outbound mailbox). They used to be
++ * stubs, so a lifted thread's receive had nothing to wait on: FMOD Ex's raw
++ * SPU mixer (Heavenly Sword) spun on receive_event at boot while its PPU
++ * side held FMOD's mutex, and the title's main thread blocked behind it.
++ * spu_thread_bound_queue() is what the lifted stop handler asks. */
++#define SPU_BIND_MAX 64
++static struct { uint32_t tid, num, queue; } s_spu_bind[SPU_BIND_MAX];
++static int s_spu_bind_n;
++uint32_t spu_thread_bound_queue(uint32_t tid, uint32_t num)
++{
++    for (int i = 0; i < s_spu_bind_n; i++)
++        if (s_spu_bind[i].tid == tid && s_spu_bind[i].num == num) return s_spu_bind[i].queue;
++    return 0;
++}
++static int64_t sys_spu_thread_bind_queue_handler(ppu_context* ctx)
++{
++    const uint32_t tid = (uint32_t)ctx->gpr[3], q = (uint32_t)ctx->gpr[4], num = (uint32_t)ctx->gpr[5];
++    int i = 0;
++    for (; i < s_spu_bind_n; i++) if (s_spu_bind[i].tid == tid && s_spu_bind[i].num == num) break;
++    if (i == s_spu_bind_n) {
++        if (s_spu_bind_n >= SPU_BIND_MAX) { ctx->gpr[3] = (uint64_t)(int64_t)(int32_t)0x80010004; return 0; } /* EAGAIN */
++        s_spu_bind_n++;
++    }
++    s_spu_bind[i].tid = tid; s_spu_bind[i].num = num; s_spu_bind[i].queue = q;
++    fprintf(stderr, "[SPU] bind_queue tid=0x%X queue=0x%X spuq_num=0x%X\n", tid, q, num);
++    ctx->gpr[3] = 0;
++    return 0;
++}
++static int64_t sys_spu_thread_unbind_queue_handler(ppu_context* ctx)
++{
++    const uint32_t tid = (uint32_t)ctx->gpr[3], num = (uint32_t)ctx->gpr[4];
++    for (int i = 0; i < s_spu_bind_n; i++)
++        if (s_spu_bind[i].tid == tid && s_spu_bind[i].num == num) { s_spu_bind[i] = s_spu_bind[--s_spu_bind_n]; break; }
++    ctx->gpr[3] = 0;
++    return 0;
++}
++
+ 
+ 
+ /* sys_usbd_receive_event (540) -- a BLOCKING receive, not a poll.
+@@ -2648,8 +2687,8 @@ void lv2_register_all_syscalls(lv2_syscall_table* tbl)
+     lv2_syscall_register(tbl, SYS_SPU_THREAD_SET_SPU_CFG,    sys_spu_thread_set_spu_cfg_handler);
+     lv2_syscall_register(tbl, SYS_SPU_THREAD_GET_SPU_CFG,    sys_spu_thread_get_spu_cfg_handler);
+     lv2_syscall_register(tbl, SYS_SPU_THREAD_WRITE_SPU_MB,  sys_spu_thread_write_spu_mb_handler);
+-    lv2_syscall_register(tbl, SYS_SPU_THREAD_BIND_QUEUE,      sys_spu_thread_stub);
+-    lv2_syscall_register(tbl, SYS_SPU_THREAD_UNBIND_QUEUE,    sys_spu_thread_stub);
++    lv2_syscall_register(tbl, SYS_SPU_THREAD_BIND_QUEUE,      sys_spu_thread_bind_queue_handler);
++    lv2_syscall_register(tbl, SYS_SPU_THREAD_UNBIND_QUEUE,    sys_spu_thread_unbind_queue_handler);
+     lv2_syscall_register(tbl, SYS_SPU_THREAD_GROUP_CONNECT_EVENT_ALL_THREADS, sys_spu_thread_group_connect_event_all_threads_handler);
+ }
+ 
 diff --git a/runtime/syscalls/sys_cond.c b/runtime/syscalls/sys_cond.c
 index 9041b409..4e4976d2 100644
 --- a/runtime/syscalls/sys_cond.c
