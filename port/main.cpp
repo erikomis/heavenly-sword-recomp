@@ -521,6 +521,11 @@ static void hs_defaults(void)
      *     engine's 3D register file; 2D blits on other subchannels cannot
      *     clobber its state. */
     setenv("GCM_ENGINE_3D_SUBCH", "1", 0);
+    /* PS3_LANG  the console language the title is told. The toolkit follows
+     *     the host's UI language; this disc has English, French, German,
+     *     Spanish and Italian only, and told Portuguese it showed German.
+     *     English unless the environment says otherwise (PS3_LANG=fr...). */
+    setenv("PS3_LANG", "en", 0);
 }
 
 int main(int argc, char** argv)
