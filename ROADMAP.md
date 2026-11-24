@@ -2,32 +2,25 @@
 
 🌐 **English** · [Português (BR)](ROADMAP.pt-BR.md)
 
-## Now: the boot stalls on a black screen
+## Done
 
-After the first 18 entries of `global.wad` the game asks FIOS for nothing
-more and keeps presenting black frames. The main loop (`func_004F0AD4`)
-calls a state's per-frame update (`func_00776080`) every frame; some state
-does not advance. Not yet called at that point: `cellAudioInit`,
-`cellSysCacheMount`, `cellGameDataCheckCreate2`, the save.
+- [x] Boot through the CRT (six TOCs: every TOC-switch stub is a function).
+- [x] The WWS Job Manager's policy module lifted and running.
+- [x] The time base read through `mfspr` (logos, every timed transition).
+- [x] FMOD Ex's SPU mixer: lifted plainly, `receive_event` served; sound.
+- [x] Game data install to the HDD and the system cache.
+- [x] Title screen, **main menu**, the menu's attract video, the prologue's
+      opening cinematic and first battle.
 
-Ruled out, each with a run:
+## Now
 
-- [x] A lost `sys_cond` wake-up (`PS3_COND_SPURIOUS_MS`, now also off
-      Windows: no change).
-- [x] A screen waiting for a button (START and CROSS scripted: no change).
-- [x] SPU jobs it waits for: the PPU never registers a job list with the
-      WWS Job Manager (its control block at `0x10327A00` is written only at
-      init).
-- [x] The RSX: fences (`SET_REFERENCE`) advance every frame.
-
-Next:
-
-- [ ] Find the condition the stalled state polls (what it reads each frame,
-      and who should have written it).
-- [ ] WWS job modules (`*_spu_ps3.mod` in `global.wad`): dump and lift them
-      with the toolkit's `lift_jobmods.py` once the game queues jobs.
-- [ ] Audio (FMOD Ex on SPU, as in Afro Samurai; ATRAC3 through `cellAtrac`).
-- [ ] Bink movies.
+- [ ] Black screen after the prologue's first battle: a Bink video and the
+      next level load (null-page writes in `func_00A2003C` during the load of
+      `levels/ch0`).
+- [ ] FMOD's mixer exit at an audio restart trips the lifted-call depth guard
+      (`0x1C5A8`); harmless so far, but noisy.
+- [ ] WWS job modules (`*_spu_ps3.mod`): lift them when the game queues jobs.
+- [ ] Controls: the keyboard layout for a melee game, and a pad session.
 
 ## Later
 
