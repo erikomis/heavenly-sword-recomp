@@ -70906,3 +70906,24 @@ index 00000000..ec4d42c7
 +WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 +------------------------------------------------------------------------------
 +*/
+diff --git a/tools/ppu_lifter.py b/tools/ppu_lifter.py
+index 6a6d9d9a..dff1d024 100644
+--- a/tools/ppu_lifter.py
++++ b/tools/ppu_lifter.py
+@@ -2313,6 +2313,16 @@ class PPULifter:
+                 if mn == "mfspr":
+                     return f"ctx->gpr[{g}] = ctx->vrsave;"
+                 return f"ctx->vrsave = (uint32_t)ctx->gpr[{g}];"
++            # The time base read through mfspr (TBL 268, TBU 269) rather than
++            # mftb: the same register, and the encoding older compilers emit.
++            # Lifted as a no-op it left the destination stale, so a clock
++            # built on it never advanced: Heavenly Sword (2007 SDK) times its
++            # frame with mfspr r10,268, got a delta of 0 every frame, and its
++            # logo fade stayed at 0 -- a black screen that never moved on.
++            if mn == "mfspr" and s in ("TBL", "268"):
++                return f"ctx->gpr[{g}] = ppu_timebase_now();"
++            if mn == "mfspr" and s in ("TBU", "269"):
++                return f"ctx->gpr[{g}] = (ppu_timebase_now() >> 32);"
+             if spr_field is None:
+                 return f"/* {mn} {insn.operands}: unsupported SPR -- no-op */;"
+             if mn == "mfspr":
