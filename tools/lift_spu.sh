@@ -55,6 +55,14 @@ for elf in "$IMG"/spu_*.elf; do
     [[ -n "$ce" ]] && cmd+=(--code-end "$ce")
     extra=${SPU_EXTRA[${stem%%_at_*}]}
     [[ -n "$extra" ]] && cmd+=(${=extra})
+    # Routines named only in tables of function pointers (Havok's virtual
+    # methods): without an entry each call ran in the interpreter, and so did
+    # the caller after it returned (tools/spu_pointer_entries.py).
+    # HS_SPU_POINTER_ENTRIES=0 lifts without them.
+    if [ "${HS_SPU_POINTER_ENTRIES:-1}" != 0 ]; then
+        ptr=$("$PY" -I "$here/spu_pointer_entries.py" "$elf")
+        [[ -n "$ptr" ]] && cmd+=(--extra-funcs "$ptr")
+    fi
     echo "[lift_spu] ${stem}${ce:+ (code-end $ce)}"
     "${cmd[@]}" > "$HS_ROOT/cache/lift_spu_${stem}.log" 2>&1 || {
         echo "  FAILED, see cache/lift_spu_${stem}.log" >&2; exit 1; }
