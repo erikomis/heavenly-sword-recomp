@@ -3924,7 +3924,7 @@ index 2ab88b8e..ee6dfe21 100644
  /* cellAudioOutConfigure(audioOut, config, option, waitForEvent) -- set the
   * audio output mode. We accept any config and report success (request id 0);
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 1d3c7272..5633873b 100644
+index 1d3c7272..e68ac79c 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
 @@ -1299,7 +1299,7 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
@@ -3947,7 +3947,43 @@ index 1d3c7272..5633873b 100644
              spurs_api_unlock(si);
              return CELL_OK;
          }
-@@ -3109,11 +3109,30 @@ s32 cellSpursJobGuardReset(u64 guard_ea)
+@@ -2347,6 +2347,35 @@ s32 cellSpursReadyCountStore(CellSpurs* spurs, CellSpursWorkloadId wid,
+ {
+     if (!spurs) return CELL_SPURS_CORE_ERROR_NULL_POINTER;
+     if (wid >= SPURS_MAX_WID) return CELL_SPURS_CORE_ERROR_INVAL;
++    /* PS3RECOMP_SPURS_READY_NOLOCK=1: store the ready count without the
++     * instance lock. On the console this is one atomic store into the SPURS
++     * instance; here it took the instance lock and the workload registry lock,
++     * which the coordinator holds for each pass and every policy-module worker
++     * takes after each run. Heavenly Sword's job manager stores a ready count
++     * for every batch it kicks: its main thread spent ~8% of each chapter 1
++     * frame and its five WWS lanes ~11% of their time contending for that
++     * lock. The byte is written under the lock-line lock, as the exchange
++     * forms below do, and the coordinator is woken as spurs_api_unlock did.
++     * Anything unusual (no live instance, a workload not of this instance)
++     * takes the locked path, which also produces the error codes. */
++    { static int s_nolock = -1;
++      if (s_nolock < 0) { const char* e = getenv("PS3RECOMP_SPURS_READY_NOLOCK"); s_nolock = e && e[0] == '1'; }
++      if (s_nolock) {
++          const u32 ea = (u32)(uintptr_t)spurs;
++          struct SpursInst* fsi = spurs_inst_find(ea);
++          if (fsi && __atomic_load_n(&fsi->kernel_live, __ATOMIC_ACQUIRE) &&
++              !__atomic_load_n(&fsi->stopping, __ATOMIC_ACQUIRE) &&
++              !__atomic_load_n(&fsi->starting, __ATOMIC_ACQUIRE) &&
++              __atomic_load_n(&s_workloads[wid].in_use, __ATOMIC_ACQUIRE) &&
++              s_workloads[wid].spurs_ea == ea) {
++              spu_lockline_lock();
++              vm_base[ea + wkl_ready_off(wid)] = (u8)value;
++              s_workloads[wid].readyCount = value;
++              ef_line_end(ea);
++              WakeAllConditionVariable(&fsi->wake);
++              return CELL_OK;
++          }
++      } }
+     struct SpursInst* si;
+     s32 rc = spurs_api_lock((u32)(uintptr_t)spurs, &si);
+     if (rc) return rc;
+@@ -3109,11 +3138,30 @@ s32 cellSpursJobGuardReset(u64 guard_ea)
   * chain then gives up this pass rather than spinning the walker thread
   * forever). An unknown guard opens immediately -- a chain guarded by something
   * we never saw initialised must not deadlock the walker. */
@@ -3980,7 +4016,7 @@ index 1d3c7272..5633873b 100644
          if (s_jobguards[i].pending >= s_jobguards[i].reset) {
              /* Consume exactly one release worth of credits, so notifies that
               * arrived during the previous lap still count. */
-@@ -3166,6 +3185,23 @@ static u64 spurs_event_data3_probe(void)
+@@ -3166,6 +3214,23 @@ static u64 spurs_event_data3_probe(void)
  
  static void jc_signal_done(u32 jc_ea, int job_index)
  {
@@ -4004,7 +4040,7 @@ index 1d3c7272..5633873b 100644
      /* Carry the job's mailbox answer in the completion event. On hardware the
       * SPU's outbound/interrupt mailbox is what the SPURS event delivers; a
       * synthetic payload means the caller reads back zero for whatever it
-@@ -3219,6 +3255,91 @@ static void jc_signal_done(u32 jc_ea, int job_index)
+@@ -3219,6 +3284,91 @@ static void jc_signal_done(u32 jc_ea, int job_index)
      }
  }
  
@@ -4096,7 +4132,7 @@ index 1d3c7272..5633873b 100644
  /* Where a walk stopped. halted: on an END/RET/ABORT word (cmd), which the next
   * walk reads again; otherwise parked on a closed guard or an idle stretch. */
  static void jc_stop(int slot, u32 pc, u32 ret_pc, int halted, u64 cmd)
-@@ -3256,7 +3377,20 @@ static void jc_execute(int slot)
+@@ -3256,7 +3406,20 @@ static void jc_execute(int slot)
       * count that instead and reset it whenever real work happens. */
      int idle = 0;
      for (;; idle++) {
@@ -4118,7 +4154,7 @@ index 1d3c7272..5633873b 100644
          u64 cmd = vm_read64(pc);
          u32 op  = (u32)(cmd & 7);
          u32 ext = (u32)(cmd & 127);
-@@ -3286,6 +3420,21 @@ static void jc_execute(int slot)
+@@ -3286,6 +3449,21 @@ static void jc_execute(int slot)
                        printf("[cellSpurs] chain 0x%08X: END after %d job(s) (#%u)\n",
                               jc_ea, jobs, n_end); }
                  if (jobs) jc_signal_done(jc_ea, jobs - 1);
@@ -4140,7 +4176,7 @@ index 1d3c7272..5633873b 100644
                  jc_stop(slot, pc, ret_pc, 1, cmd);
                  return;
              }
-@@ -3301,14 +3450,49 @@ static void jc_execute(int slot)
+@@ -3301,14 +3479,49 @@ static void jc_execute(int slot)
          }
          if (op == 7 && ext == (7 | (1 << 3))) {           /* GUARD */
              u32 g_ea = (u32)(cmd & ~127ull);
@@ -4192,7 +4228,7 @@ index 1d3c7272..5633873b 100644
          pc += 8;
      }
      jc_stop(slot, idle_pc, ret_pc, 0, 0);
-@@ -4188,6 +4372,76 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
+@@ -4188,6 +4401,76 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
      return CELL_OK;
  }
  

@@ -556,6 +556,13 @@ static void hs_defaults(void)
      *     thread the fight reaches 60 at its start and 47-52 at its heaviest,
      *     no frame dropped. */
     setenv("PS3RECOMP_RSX_PRESENT_THREAD", "1", 0);
+    /* SPU_FLOAT_RZ=1  lifted SPU code runs with the FPCR at round toward zero
+     *     and flush to zero, the SPU's own single-precision mode, so the float
+     *     helpers are the native NEON instructions instead of the exact
+     *     software forms. The WWS jobs' hot loops (a spring solver: frsqest,
+     *     fi, fma) and Havok's are float code: the chapter 1 fight went from
+     *     47-52 to 51-56 fps at its heaviest, the picture unchanged. */
+    setenv("SPU_FLOAT_RZ", "1", 0);
 }
 
 int main(int argc, char** argv)
