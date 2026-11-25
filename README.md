@@ -13,16 +13,18 @@ the layout, tools and toolkit patch of the author's
 
 | | |
 | --- | --- |
-| [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Main menu: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>The main menu | [<img src="docs/screenshots/04-prologue-army.png" width="420" alt="Bohan's army charging in the prologue cinematic">](docs/screenshots/04-prologue-army.png)<br>The prologue's opening, in real time |
-| [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko on the battlefield of the prologue">](docs/screenshots/03-prologue-battle.png)<br>Nariko in the first battle | [<img src="docs/screenshots/05-past-the-load.png" width="420" alt="The game running on into the prologue's chapter">](docs/screenshots/05-past-the-load.png)<br>Past the level load that used to black out |
-| [<img src="docs/screenshots/02-attract-video.png" width="420" alt="The menu's attract video">](docs/screenshots/02-attract-video.png)<br>The menu's attract video (Bink) | [<img src="docs/screenshots/06-chapter-select.png" width="420" alt="The menu the prologue returns to">](docs/screenshots/06-chapter-select.png)<br>The menu it returns to, CHAPTER SELECT unlocked |
+| [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Main menu: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>The main menu | [<img src="docs/screenshots/02-attract-video.png" width="420" alt="The menu's attract video">](docs/screenshots/02-attract-video.png)<br>The menu's attract video (Bink) |
+| [<img src="docs/screenshots/04-prologue-army.png" width="420" alt="Bohan's army charging in the prologue cinematic">](docs/screenshots/04-prologue-army.png)<br>The prologue's opening, in real time | [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko on the battlefield of the prologue">](docs/screenshots/03-prologue-battle.png)<br>Nariko in the first battle |
+| [<img src="docs/screenshots/05-past-the-load.png" width="420" alt="The game running on into the prologue's chapter">](docs/screenshots/05-past-the-load.png)<br>Past the level load that used to black out | [<img src="docs/screenshots/06-chapter-select.png" width="420" alt="The menu the prologue returns to">](docs/screenshots/06-chapter-select.png)<br>The menu it returns to, CHAPTER SELECT unlocked |
+| [<img src="docs/screenshots/07-fort-battle.png" width="420" alt="Chapter 1's fort battle">](docs/screenshots/07-fort-battle.png)<br>Chapter 1: the fort battle | |
 
 > [!WARNING]
 > **Early work in progress.** The game boots to its main menu, installs its
 > data, and plays the prologue through — its opening cinematic, the first
 > battle, the level load behind it and purgatory, with sound — then returns
-> to the menu with CHAPTER SELECT unlocked. The chapters beyond have not
-> been played through yet (see the roadmap). There are no releases: you
+> to the menu with CHAPTER SELECT unlocked, and chapter 1's fort battle runs
+> in probes at 29-45 fps. The full chapter, and the rest of the game, have
+> not been played through yet (see the roadmap). There are no releases: you
 > build it yourself from your own disc.
 > Apple-silicon macOS only. What is missing is in [ROADMAP.md](ROADMAP.md).
 
@@ -33,12 +35,15 @@ the layout, tools and toolkit patch of the author's
 
 ## Status
 
-As of 2026-11-24: boot → logos → the autosave notice → the game data
+As of 2026-11-25: boot → logos → the autosave notice → the game data
 install to the HDD (1.6 GB) and its cache → the title screen → **the main
 menu** → Start New Game → the prologue: its real-time opening cinematic and
 Nariko's first battle render, FMOD's SPU mixer plays sound → **the ch0 level
 load and its battle, then purgatory and the menu with CHAPTER SELECT
-unlocked**. Into chapter 1 itself is the frontier (see the roadmap).
+unlocked → chapter 1, whose fort battle runs at 38-45 fps at the start of
+the fight and 29-35 in its heaviest stretch** (logos at 60, menus and FMV
+at 30). Playing the chapter through, and the rest of the game, is the
+frontier (see the roadmap).
 
 Things this title needed that no earlier port did:
 

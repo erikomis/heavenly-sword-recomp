@@ -26,17 +26,36 @@
 - [x] The prologue plays through: the ch0 level load, its battle, then
       purgatory and the menu with CHAPTER SELECT unlocked. A keyboard and
       mouse layout for a melee game.
+- [x] Enter chapter 1 and run its fort battle in probes.
+- [x] Lift the twelve WWS job modules embedded in the EBOOT and Havok's
+      indirect virtual-method entries, removing the interpreter bottleneck
+      observed in the chapter 1 probes.
+- [x] Let the PPU run one frame ahead (`GCM_WAITFLIP_PPU=2`) and cache each
+      SPU thread's MFC engine (`SPU_MFC_LOOKUP_CACHE=1`). Commit `cc79708`
+      reports 38–45 fps at the start of the chapter 1 fight and 29–35 in
+      its heaviest stretch; those figures still need a fresh captured trace.
 
 ## Now
 
-- [ ] Into chapter 1: pick it on the chapter-select menu the prologue
-      returns to, and play it.
-- [ ] WWS job modules (`*_spu_ps3.mod`): jobs queue and run today through
-      the interpreter; lift the modules a chapter queues.
+- [ ] Investigate brief hitches reported during manual fort combat. Run the
+      same scene alone, without frame dumps, and inspect the worst present
+      intervals with `tools/frametimes.py --worst 10 --stall-ms 50`. The
+      original manual run overlapped an automated probe and used GPU readback;
+      it cannot isolate the cause. The launcher now excludes simultaneous
+      sessions, and quiet mode suppresses the frequent SPU task messages.
+- [ ] Correct the automated chapter-navigation script and visually confirm
+      gameplay before measuring it. In the local `ch1fps` probe, the 300 s
+      and final frame dumps show the CHAPTER SELECT menu; its 59.28 guest
+      flip requests/s over 300–1500 s do not validate chapter 1 combat.
+- [ ] Play chapter 1 through and validate its checkpoints, transitions and
+      audio restarts beyond the fort battle probes.
+- [ ] Capture a repeatable chapter 1 performance baseline with the current
+      defaults: record the build, input script and scene, then compare frame
+      times with `tools/frametimes.py`, including p95/p99.
+- [ ] Check later chapters for new SPU modules or indirect entries that
+      fall back to the interpreter, and lift them as observed.
 - [ ] A pad session: the keyboard layout is in; play a chapter with a
       controller.
-- [ ] FMOD's mixer exit at an audio restart trips the lifted-call depth
-      guard (`0x1C5A8`); harmless so far, but noisy.
 
 ## Later
 

@@ -28,13 +28,36 @@
 - [x] O prólogo até o fim: a carga da fase ch0, a batalha, e o retorno ao
       menu com o CHAPTER SELECT destravado. Teclado e mouse num layout de
       jogo de combate.
+- [x] Entrar no capítulo 1 e executar sua batalha no forte em probes.
+- [x] Fazer o lift dos doze módulos de job do WWS embutidos no EBOOT e das
+      entradas indiretas dos métodos virtuais do Havok, removendo o gargalo
+      do interpretador observado nos probes do capítulo 1.
+- [x] Deixar a PPU trabalhar um quadro à frente (`GCM_WAITFLIP_PPU=2`) e
+      guardar o engine MFC de cada thread SPU (`SPU_MFC_LOOKUP_CACHE=1`).
+      O commit `cc79708` relata 38–45 fps no início da batalha do capítulo 1
+      e 29–35 no trecho mais pesado; falta confirmar esses números com um
+      novo trace capturado.
 
 ## Agora
 
-- [ ] Entrar no capítulo 1: escolhê-lo no menu de seleção a que o prólogo
-      volta, e jogá-lo.
-- [ ] Módulos de job do WWS (`*_spu_ps3.mod`): os jobs enfileiram e rodam
-      hoje pelo interpretador; lift dos módulos que um capítulo enfileira.
+- [ ] Investigar as engasgadas rápidas relatadas no combate manual do forte.
+      Repetir a cena sozinha, sem dumps de imagem, e examinar os maiores
+      intervalos de apresentação com `tools/frametimes.py --worst 10
+      --stall-ms 50`. A sessão original coincidiu com um probe e usou leitura
+      de imagem da GPU; ela não permite isolar a causa. O script de execução
+      agora impede sessões simultâneas, e o modo silencioso suprime as
+      mensagens frequentes de tarefas SPU.
+- [ ] Corrigir o script de navegação automática e confirmar visualmente a
+      jogabilidade antes de medi-la. No probe local `ch1fps`, as capturas de
+      300 s e do final mostram o menu CHAPTER SELECT; os 59,28 pedidos de
+      flip/s entre 300–1500 s não validam o combate do capítulo 1.
+- [ ] Jogar o capítulo 1 até o fim e validar checkpoints, transições e
+      reinícios de áudio além dos probes da batalha no forte.
+- [ ] Capturar uma referência reproduzível de desempenho do capítulo 1 com
+      os padrões atuais: registrar build, script de entrada e cena, e comparar
+      os tempos de quadro com `tools/frametimes.py`, incluindo p95/p99.
+- [ ] Verificar nos próximos capítulos se novos módulos SPU ou entradas
+      indiretas caem no interpretador, e fazer o lift conforme forem observados.
 - [ ] Uma sessão com controle: o layout de teclado já está; jogar um
       capítulo no pad.
 

@@ -17,13 +17,15 @@ autor.
 | [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Menu principal: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>O menu principal | [<img src="docs/screenshots/04-prologue-army.png" width="420" alt="O exército de Bohan avançando na cinemática do prólogo">](docs/screenshots/04-prologue-army.png)<br>A abertura do prólogo, em tempo real |
 | [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko no campo de batalha do prólogo">](docs/screenshots/03-prologue-battle.png)<br>Nariko na primeira batalha | [<img src="docs/screenshots/05-past-the-load.png" width="420" alt="O jogo seguindo adiante no capítulo do prólogo">](docs/screenshots/05-past-the-load.png)<br>Além da carga de fase que antes deixava a tela preta |
 | [<img src="docs/screenshots/02-attract-video.png" width="420" alt="O vídeo de demonstração do menu">](docs/screenshots/02-attract-video.png)<br>O vídeo de demonstração do menu (Bink) | [<img src="docs/screenshots/06-chapter-select.png" width="420" alt="O menu a que o prólogo volta">](docs/screenshots/06-chapter-select.png)<br>O menu do retorno, com o CHAPTER SELECT destravado |
+| [<img src="docs/screenshots/07-fort-battle.png" width="420" alt="A batalha do forte do capítulo 1">](docs/screenshots/07-fort-battle.png)<br>Capítulo 1: a batalha do forte | |
 
 > [!WARNING]
 > **Trabalho em andamento.** O jogo chega ao menu principal, instala os dados
 > e joga o prólogo até o fim — a cinemática de abertura, a primeira batalha,
-> a carga da fase atrás dela e o purgatório, com som — e volta ao menu com o
-> CHAPTER SELECT destravado. Os capítulos seguintes ainda não foram jogados
-> (veja o roadmap).
+> a carga da fase atrás dela e o purgatório, com som — volta ao menu com o
+> CHAPTER SELECT destravado, e a batalha do forte do capítulo 1 roda em
+> sondas a 29-45 fps. O capítulo inteiro, e o resto do jogo, ainda não foram
+> jogados (veja o roadmap).
 > Não há releases: você compila a partir do seu próprio disco. Só macOS com
 > Apple silicon. O que falta está no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
@@ -34,13 +36,15 @@ autor.
 
 ## Estado
 
-Em 24/11/2026: boot → logos → o aviso de autosave → a instalação dos dados
+Em 25/11/2026: boot → logos → o aviso de autosave → a instalação dos dados
 do jogo no HDD (1,6 GB) e o cache → a tela de título → **o menu
 principal** → Start New Game → o prólogo: a cinemática de abertura em tempo
 real e a primeira batalha da Nariko são renderizadas, e o mixer SPU do FMOD
 toca o som → **a carga da fase ch0 com sua batalha, e depois o purgatório e
-o menu com o CHAPTER SELECT destravado**. Entrar no capítulo 1 em si é a
-fronteira (veja o roadmap).
+o menu com o CHAPTER SELECT destravado → o capítulo 1, cuja batalha do
+forte roda a 38-45 fps no começo da luta e 29-35 no trecho mais pesado**
+(logos a 60, menus e FMV a 30). Jogar o capítulo inteiro, e o resto do
+jogo, é a fronteira (veja o roadmap).
 
 Coisas que este jogo precisou e nenhum port anterior precisou:
 
