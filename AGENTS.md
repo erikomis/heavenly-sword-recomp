@@ -116,9 +116,15 @@ SELECT menu, so the 300–1500 s rate is not a chapter 1 gameplay baseline.
 ## The established debugging pattern
 
 Instrument the generated code with an env-gated, capped fprintf (look
-for `HSALLOC`, `HSDBG`, `HS_PM_HDR` blocks in `recompiled/` and
-`port/spu/hs_job_pm/` for the style), rebuild, probe, read the evidence,
-then move anything load-bearing into the toolkit behind an env knob. The
+for `HSDBG`, `HS_PM_HDR` blocks in `port/spu/hs_job_pm/` for the style),
+rebuild, probe, read the evidence, then move anything load-bearing into the
+toolkit behind an env knob — and regenerate the chunk you edited when you
+are done (`tools/rebuild.sh lift`; `recompiled/` is not in git, so a
+forgotten edit survives silently). The `[HSALLOC]` heap meter left in
+`ppu_recomp_020/022.cpp` after the heap hunt ran on every allocation and
+free, grew with the live blocks, and alone sank the chapter 1 fight from
+~45 to ~5 fps after four minutes. A fresh lift reproduces every other chunk
+byte for byte, so `diff` against one shows any leftover edit. The
 previous sessions' findings are written as comments next to the code
 they concern — read them before re-deriving anything; this toolkit has
 already fought several of these battles for other ports (LBP, Resistance,

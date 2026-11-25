@@ -71,6 +71,14 @@ PYEOF
 )
 fi
 
+# Entries for one module only (the toolkit's LBP_JOBMOD_EXTRA_FUNCS_<sha12>).
+#   b2bca4270516 (EBOOT 0x10065600)  a second code section, LS 0x10EE8 to
+#       0x13C1C, called only from routines the job reaches indirectly
+#       (0xC560, 0xC5D0): the computed code end stopped at 0xEDA4 and the
+#       section ran in the interpreter, about 13 M instructions a second in the
+#       chapter 1 fight (SPU_INTERP_STATS: entries 0x10EEC, 0x13C20).
+export LBP_JOBMOD_EXTRA_FUNCS_b2bca4270516="${LBP_JOBMOD_EXTRA_FUNCS_b2bca4270516:-0x10EE8,0x10EEC,0x13C00,0x13C20}"
+
 rm -rf "$dest"; mkdir -p "$dest"
 LBP_JOBMOD_EXTRA_FUNCS="${LBP_JOBMOD_EXTRA_FUNCS:+$LBP_JOBMOD_EXTRA_FUNCS,}$extra" \
 "$PY" "$kit/lift_jobmods.py" --engine-elf "$HS_EBOOT" --out "$dest" \

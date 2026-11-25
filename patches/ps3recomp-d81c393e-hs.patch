@@ -3924,9 +3924,18 @@ index 2ab88b8e..ee6dfe21 100644
  /* cellAudioOutConfigure(audioOut, config, option, waitForEvent) -- set the
   * audio output mode. We accept any config and report success (request id 0);
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 1d3c7272..84a00da1 100644
+index 1d3c7272..5633873b 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
+@@ -1299,7 +1299,7 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
+             g_ydkj_real_taskset_ea = taskset_ea;
+             g_ydkj_real_taskid     = i;
+ 
+-            printf("[cellSpurs] CreateTask(id=%u, entry=%p, arg=%08X %08X %08X %08X"
++            if (ps3_log_verbose()) printf("[cellSpurs] CreateTask(id=%u, entry=%p, arg=%08X %08X %08X %08X"
+                    " ctx=0x%08X lsp=%08X %08X %08X %08X)\n",
+                    s_tasks[i].id, elf, task_arg[0], task_arg[1], task_arg[2], task_arg[3],
+                    context_ea, task_lsp[0], task_lsp[1], task_lsp[2], task_lsp[3]);
 @@ -1734,8 +1734,8 @@ s32 cellSpursAddWorkload(CellSpurs* spurs, CellSpursWorkloadId* wid,
  
              /* wid out-param is guest BE */
@@ -8015,7 +8024,7 @@ index b6bf0704..3a205306 100644
   * integer render targets use the low 8 bits as UNORM8; W16Z16Y16X16 uses a
   * half float and X32/W32Z32Y32X32 use a 32-bit float. */
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index 5dc2cfdd..d3abb997 100644
+index 5dc2cfdd..d1024d94 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -52,16 +52,44 @@
@@ -9440,8 +9449,7 @@ index 5dc2cfdd..d3abb997 100644
 +            id<MTLTexture> t = eng_metalfx(cb, src, (NSUInteger)uw, (NSUInteger)uh);
 +            if (t) src = t;
 +        }
-     }
--    if (!s_eng_blit_pso || s_eng_blit_pso_fmt != [dst pixelFormat]) {
++    }
 +    /* PS3_DOWNSCALE: a picture larger than its place in the window is reduced
 +     * to that size with a Lanczos filter; the present is then 1:1. */
 +    if (s_eng_down_on < 0) s_eng_down_on = eng_downscale_from(getenv("PS3_DOWNSCALE"));
@@ -9454,7 +9462,8 @@ index 5dc2cfdd..d3abb997 100644
 +            id<MTLTexture> t = eng_lanczos(cb, src, (NSUInteger)ow, (NSUInteger)oh);
 +            if (t) src = t;
 +        }
-+    }
+     }
+-    if (!s_eng_blit_pso || s_eng_blit_pso_fmt != [dst pixelFormat]) {
 +    /* PS3_LUT / PS3_VIGNETTE / PS3_GRAIN: the present with the filters, from
 +     * a library of its own; if that cannot be built the plain one goes on. */
 +    int post = s_eng_post_on && !s_eng_post_failed;
@@ -9651,7 +9660,7 @@ index 5dc2cfdd..d3abb997 100644
              s_eng_checked_completed = [cb status] == MTLCommandBufferStatusCompleted &&
                                        ![cb error] && !s_eng_dropped && !s_eng_encoding_failed;
              if (!s_eng_checked_completed) s_eng_encoding_failed = 1;
-@@ -4796,7 +5786,50 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4796,12 +5786,66 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
  
  /* Opt-in readback of the game surface, useful on a locked Mac or in CI.
   * Headless submits have completed; windowed captures fence the same queue. */
@@ -9703,7 +9712,25 @@ index 5dc2cfdd..d3abb997 100644
  {
      const char* path = getenv("PS3RECOMP_METAL_FRAME_DUMP");
      if (!path || !*path) return;
-@@ -4815,6 +5848,17 @@ static void eng_dump_frame(id<MTLTexture> src)
+-    static unsigned frame;
+-    if ((++frame % 120) != 0) return;
++    static unsigned frame, dump_every = 120;
++    static int dump_interval_read;
++    if (!dump_interval_read) {
++        const char* interval = getenv("PS3RECOMP_METAL_FRAME_DUMP_EVERY");
++        if (interval && *interval) {
++            char* end;
++            unsigned long value = strtoul(interval, &end, 10);
++            if (!*end && value > 0 && value <= 1000000ul)
++                dump_every = (unsigned)value;
++        }
++        dump_interval_read = 1;
++    }
++    if ((++frame % dump_every) != 0) return;
+     if ([src pixelFormat] != MTLPixelFormatRGBA8Unorm &&
+         [src pixelFormat] != MTLPixelFormatBGRA8Unorm) return;
+     size_t w = [src width], h = [src height];
+@@ -4815,6 +5859,17 @@ static void eng_dump_frame(id<MTLTexture> src)
      }
      [src getBytes:rgba bytesPerRow:w * 4
        fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
@@ -9721,7 +9748,7 @@ index 5dc2cfdd..d3abb997 100644
      FILE* f = fopen(path, "wb");
      if (f) {
          fprintf(f, "P6\n%zu %zu\n255\n", w, h);
-@@ -5054,15 +6098,26 @@ static void eng_present(void* user, u32 surface)
+@@ -5054,15 +6109,26 @@ static void eng_present(void* user, u32 surface)
      rsx_metal_backend_note_guest_frame();
      id<MTLTexture> src = eng_obj(surface);
      if (!src) { eng_encode_and_commit(nil); return; }
@@ -9750,7 +9777,7 @@ index 5dc2cfdd..d3abb997 100644
  }
  
  static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
-@@ -5071,6 +6126,21 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -5071,6 +6137,21 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
      (void)user;
      id<MTLTexture> t = eng_obj(surface);
      if (!t || !out || !out_pitch || !w || !h) return;
@@ -9772,7 +9799,7 @@ index 5dc2cfdd..d3abb997 100644
      if (x + w > [t width] || y + h > [t height]) return;
      const uint64_t ft_t0 = PS3_FT_ON() ? ps3_ft_now() : 0;
      [t getBytes:out bytesPerRow:out_pitch
-@@ -5082,8 +6152,29 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -5082,8 +6163,29 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
   * requested rectangle to CPU-coherent shared storage. Resolving only the ROI
   * would rescale the source and change its coordinates. Never expose bytes
   * until both the resolve and the copy have completed successfully. */
@@ -9802,7 +9829,7 @@ index 5dc2cfdd..d3abb997 100644
  {
      id<MTLTexture> src = eng_obj(depth);
      if (!s_dev || !s_queue || !src || !out || !w || !h ||
-@@ -5106,8 +6197,7 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -5106,8 +6208,7 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
                                                       options:MTLResourceStorageModeShared];
          id<MTLBuffer> staging = s_eng_depth_staging;
          if (!staging || ![staging contents]) return -1;
@@ -9812,7 +9839,7 @@ index 5dc2cfdd..d3abb997 100644
          if (!snap) return -1;
          eng_encode_and_commit(nil);
          if (!s_eng_checked_completed) { eng_obj_release(user, snap); return -1; }
-@@ -5156,6 +6246,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -5156,6 +6257,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
      .color_snapshot       = eng_color_snapshot,
      .depth_as_color       = eng_depth_as_color,
      .pipeline_create      = eng_pipeline_create,
@@ -9822,7 +9849,7 @@ index 5dc2cfdd..d3abb997 100644
      .pipeline_release     = eng_pipeline_release,
      .bind_targets         = eng_bind_targets,
      .bind_pipeline        = eng_bind_pipeline,
-@@ -5186,6 +6279,10 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -5186,6 +6290,10 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          const char* hl = getenv("PS3RECOMP_METAL_HEADLESS");
          s_headless = (hl && *hl && *hl != '0');
@@ -9833,7 +9860,7 @@ index 5dc2cfdd..d3abb997 100644
  
          s_dev = MTLCreateSystemDefaultDevice();
          if (!s_dev) {
-@@ -5275,6 +6372,27 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -5275,6 +6383,27 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
              if (rsx_present_thread_requested())
                  rsx_present_thread_unsupported("metal vtable path", "the draw engine is off");
          }
@@ -9861,7 +9888,7 @@ index 5dc2cfdd..d3abb997 100644
          fprintf(stderr, "[RSX metal] %s on %s (%ux%u), guest shaders %s, %s path\n",
                  s_headless ? "headless" : s_host ? "host-surface" : "windowed",
                  [[s_dev name] UTF8String], s_width, s_height,
-@@ -5319,6 +6437,7 @@ void rsx_metal_backend_shutdown(void)
+@@ -5319,6 +6448,7 @@ void rsx_metal_backend_shutdown(void)
          free(s_verts); s_verts = NULL;
          free(s_cb); s_cb = NULL; s_cb_used = s_cb_cap = 0;
          free(s_tex_staging); s_tex_staging = NULL; s_tex_staging_cap = 0;
@@ -9869,7 +9896,7 @@ index 5dc2cfdd..d3abb997 100644
          s_vert_count = s_rec_count = 0;
          s_guest_draws = s_last_guest_draws = 0;
          clear_caches();
-@@ -5332,14 +6451,25 @@ void rsx_metal_backend_shutdown(void)
+@@ -5332,14 +6462,25 @@ void rsx_metal_backend_shutdown(void)
          s_depth     = nil;
          s_queue     = nil;
          s_dev       = nil;
@@ -9895,7 +9922,7 @@ index 5dc2cfdd..d3abb997 100644
      @autoreleasepool {
          for (;;) {
              NSEvent* ev = [NSApp nextEventMatchingMask:NSEventMaskAny
-@@ -5360,13 +6490,26 @@ static int pump_messages_impl(void)
+@@ -5360,13 +6501,26 @@ static int pump_messages_impl(void)
                  }
                  continue;
              }
@@ -9925,7 +9952,7 @@ index 5dc2cfdd..d3abb997 100644
          if (s_window) {
              NSView* v = [s_window contentView];
              const NSSize px = [v convertSizeToBacking:[v bounds].size];
-@@ -5496,6 +6639,10 @@ void rsx_metal_backend_present(void)
+@@ -5496,6 +6650,10 @@ void rsx_metal_backend_present(void)
          }
          if (enc) [enc endEncoding];
  
@@ -9936,7 +9963,7 @@ index 5dc2cfdd..d3abb997 100644
          if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
  
          if (s_headless) {
-@@ -5555,3 +6702,84 @@ u32 rsx_metal_backend_guest_draws(void)
+@@ -5555,3 +6713,84 @@ u32 rsx_metal_backend_guest_draws(void)
  {
      return s_eng_active ? rsx_draw_engine_guest_draws() : s_last_guest_draws;
  }
@@ -12733,9 +12760,39 @@ index b68b18e8..2ecbeea7 100644
                static int _n = 0;
                if (PS3_LOG_FIRST(_n, 8))
 diff --git a/runtime/spu/spu_workload.c b/runtime/spu/spu_workload.c
-index d884d0e8..c0482c30 100644
+index d884d0e8..8fc16b4e 100644
 --- a/runtime/spu/spu_workload.c
 +++ b/runtime/spu/spu_workload.c
+@@ -642,7 +642,7 @@ static void spu_taskset_task_exited(uint32_t taskset_ea, uint32_t done_task)
+     spu_coh_notify_write(taskset_ea);
+     spu_lockline_unlock();
+     for (int i = 0; i < n_start; i++) {
+-        fprintf(stderr, "[taskset] start task %u of taskset 0x%08X elf=0x%08X "
++        if (ps3_log_verbose()) fprintf(stderr, "[taskset] start task %u of taskset 0x%08X elf=0x%08X "
+                         "(after task %u exited)\n", start_t[i], taskset_ea, start_elf[i], done_task);
+         g_ydkj_real_taskset_ea = taskset_ea; g_ydkj_real_taskid = start_t[i];
+         spu_workload_dispatch_async(vm_base + start_elf[i], (uint32_t)start_sz[i], start_ctx[i]);
+@@ -857,9 +857,9 @@ static void spu_async_run(spu_async_job* j)
+                  * both audio tasks run task 1's descriptor). */
+                 if (j->taskset_ea) {
+                     spurs_pm_build_context(ls, j->taskset_ea, j->taskid, 0, 0);
+-                    fprintf(stderr, "[taskset] built SpursTasksetContext image=%d "
++                    if (ps3_log_verbose()) { fprintf(stderr, "[taskset] built SpursTasksetContext image=%d "
+                             "taskset=0x%08X task=%u\n", j->image_id,
+-                            j->taskset_ea, j->taskid); fflush(stderr);
++                            j->taskset_ea, j->taskid); fflush(stderr); }
+                 }
+             }
+             /* ---- Bink-layer probe + real-policy A/B (image 3 = binkspu) ----
+@@ -997,7 +997,7 @@ static void spu_async_run(spu_async_job* j)
+                   FILE* f = fopen(path, "wb");
+                   if (f) { fwrite(ls, 1, SPU_LS_SIZE, f); fclose(f);
+                       fprintf(stderr, "[spu_workload] wrote local store -> %s\n", path); } } }
+-            fprintf(stderr, "[spu_workload] async image=%d RETURNED rc=%d "
++            if (ps3_log_verbose() || rc != 0) fprintf(stderr, "[spu_workload] async image=%d RETURNED rc=%d "
+                     "(job ran to completion, did not loop)\n", j->image_id, rc);
+             spu_serial_release();
+             if (j->taskset_ea) spu_taskset_task_exited(j->taskset_ea, j->taskid);
 @@ -1335,6 +1335,21 @@ int spu_taskset_consume_wake(uint32_t taskset_ea)
  }
  
@@ -12758,6 +12815,15 @@ index d884d0e8..c0482c30 100644
  /* Wake only the task parked on `wait_obj` (0 = any task of the taskset).
   * The guest names its wait object in the WAIT_SIGNAL argument, and for YDKJ`s
   * CRI tasks the flag the PPU sets is exactly wait_obj + 0x80 -- so a Set can
+@@ -1669,7 +1684,7 @@ int spu_workload_dispatch_async(const uint8_t* image, uint32_t image_size,
+         if ((j->r3[0] >> 16) == 0x40) j->have_r3 = 1;   /* valid marker */
+     }
+ 
+-    fprintf(stderr,
++    if (ps3_log_verbose()) fprintf(stderr,
+         "[spu_workload] dispatch HIT (async) fp=0x%016llX args=0x%08X image=%d -> spawning thread\n",
+         (unsigned long long)fp, args_ea, image_id);
+     if (args_ea) { extern uint8_t* vm_base; const uint8_t* c = vm_base + args_ea;
 diff --git a/runtime/spu/spurs_job.c b/runtime/spu/spurs_job.c
 index 4e2fc51f..9d5b4fb1 100644
 --- a/runtime/spu/spurs_job.c
@@ -71222,6 +71288,64 @@ index 00000000..ec4d42c7
 +WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 +------------------------------------------------------------------------------
 +*/
+diff --git a/tools/lift_jobmods.py b/tools/lift_jobmods.py
+index f8783799..bd1f5a8d 100644
+--- a/tools/lift_jobmods.py
++++ b/tools/lift_jobmods.py
+@@ -78,6 +78,21 @@ EXTRA_FUNCS = [a.strip() for a in
+                os.environ.get("LBP_JOBMOD_EXTRA_FUNCS", "").split(",") if a.strip()]
+ 
+ 
++def module_extra_funcs(name):
++    """Entries for ONE module: $LBP_JOBMOD_EXTRA_FUNCS_<sha12>, where <sha12>
++    is the hash in the module's name (jobmod_<sha12>_e<entry>). An address
++    offered to every module seeds code_end in each that contains it, and in a
++    module where it is data that pulls the end into the data; an address a run
++    tied to one module belongs only to that module. Heavenly Sword's
++    jobmod_b2bca4270516 keeps a second code section (LS 0x10EE8..0x13C1C) that
++    only an indirectly reached routine calls, so the computed end stopped at
++    0xEDA4 and both its routines ran in the interpreter."""
++    parts = name.split("_")
++    key = parts[1] if len(parts) > 1 else name
++    return [a.strip() for a in
++            os.environ.get(f"LBP_JOBMOD_EXTRA_FUNCS_{key}", "").split(",") if a.strip()]
++
++
+ def manual_link_targets(raw, base=BASE):
+     """Return targets built into the link register by hand:
+         ila  $r0, off
+@@ -210,7 +225,7 @@ def module_code_end(raw, name, base=BASE):
+     it lifts lies inside the registered span."""
+     hi = min(base + len(raw), CODE_END.get(name, base + len(raw)))
+     seeds = {base + struct.unpack_from(">I", raw, 0x10)[0], base + 0x30}
+-    seeds |= {int(a, 0) for a in EXTRA_FUNCS}
++    seeds |= {int(a, 0) for a in EXTRA_FUNCS + module_extra_funcs(name)}
+     derived = manual_link_sites(raw, base) + switch_table_sites(raw, base)
+     while True:
+         seen = reachable(raw, seeds, hi, base)
+@@ -223,10 +238,11 @@ def module_code_end(raw, name, base=BASE):
+     return max(seen) + 4
+ 
+ 
+-def module_seeds(raw, base=BASE):
++def module_seeds(raw, base=BASE, name=""):
+     """Extra function entries offered to the lifter for one module."""
+     # Only offer addresses that fall inside THIS module's image.
+-    inside = [a for a in EXTRA_FUNCS if base <= int(a, 0) < base + len(raw)]
++    inside = [a for a in EXTRA_FUNCS + module_extra_funcs(name)
++              if base <= int(a, 0) < base + len(raw)]
+     # The module's first function starts right after the 0x30-byte header
+     # (`4 ila | entry | size | 0 | 0 | C0DEC0DE | 0 | 0 | n`). Usually it is
+     # reached by a branch and found anyway, but in two modules it is a bare
+@@ -268,7 +284,7 @@ def lift_module(raw, name, outdir, tmp_elf, merge_chunks, code_end=None,
+         cmd += ["--code-end", hex(end)]
+     if merge_chunks:
+         cmd += ["--merge-chunks"]
+-    inside = module_seeds(raw, base)
++    inside = module_seeds(raw, base, name)
+     if code_end:
+         inside = [a for a in inside if int(a, 0) < code_end]
+     if inside:
 diff --git a/tools/ppu_lifter.py b/tools/ppu_lifter.py
 index 6a6d9d9a..dff1d024 100644
 --- a/tools/ppu_lifter.py
