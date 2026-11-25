@@ -14,13 +14,16 @@ the layout, tools and toolkit patch of the author's
 | | |
 | --- | --- |
 | [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Main menu: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>The main menu | [<img src="docs/screenshots/04-prologue-army.png" width="420" alt="Bohan's army charging in the prologue cinematic">](docs/screenshots/04-prologue-army.png)<br>The prologue's opening, in real time |
-| [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko on the battlefield of the prologue">](docs/screenshots/03-prologue-battle.png)<br>Nariko in the first battle | [<img src="docs/screenshots/02-attract-video.png" width="420" alt="The menu's attract video">](docs/screenshots/02-attract-video.png)<br>The menu's attract video (Bink) |
+| [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko on the battlefield of the prologue">](docs/screenshots/03-prologue-battle.png)<br>Nariko in the first battle | [<img src="docs/screenshots/05-past-the-load.png" width="420" alt="The game running on into the prologue's chapter">](docs/screenshots/05-past-the-load.png)<br>Past the level load that used to black out |
+| [<img src="docs/screenshots/02-attract-video.png" width="420" alt="The menu's attract video">](docs/screenshots/02-attract-video.png)<br>The menu's attract video (Bink) | [<img src="docs/screenshots/06-chapter-select.png" width="420" alt="The menu the prologue returns to">](docs/screenshots/06-chapter-select.png)<br>The menu it returns to, CHAPTER SELECT unlocked |
 
 > [!WARNING]
 > **Early work in progress.** The game boots to its main menu, installs its
-> data, and starts the prologue with sound; the first battle renders. It has
-> not been played through yet, and the screen goes black after the prologue's
-> first battle (see the roadmap). There are no releases: you build it yourself from your own disc.
+> data, and plays the prologue through — its opening cinematic, the first
+> battle, the level load behind it and purgatory, with sound — then returns
+> to the menu with CHAPTER SELECT unlocked. The chapters beyond have not
+> been played through yet (see the roadmap). There are no releases: you
+> build it yourself from your own disc.
 > Apple-silicon macOS only. What is missing is in [ROADMAP.md](ROADMAP.md).
 
 > **This repository contains no game data, no firmware, no Sony keys and
@@ -33,8 +36,9 @@ the layout, tools and toolkit patch of the author's
 As of 2026-11-24: boot → logos → the autosave notice → the game data
 install to the HDD (1.6 GB) and its cache → the title screen → **the main
 menu** → Start New Game → the prologue: its real-time opening cinematic and
-Nariko's first battle render, FMOD's SPU mixer plays sound. After that the
-screen goes black (a video and a level load still to fix).
+Nariko's first battle render, FMOD's SPU mixer plays sound → **the ch0 level
+load and its battle, then purgatory and the menu with CHAPTER SELECT
+unlocked**. Into chapter 1 itself is the frontier (see the roadmap).
 
 Things this title needed that no earlier port did:
 
@@ -55,6 +59,19 @@ Things this title needed that no earlier port did:
 - **`sys_spu_thread_receive_event`.** FMOD Ex runs its mixer on a raw SPU
   thread that waits for work with `stop 0x110`; the toolkit did not serve it
   for lifted threads, and the title screen hung behind FMOD's mutex.
+- **The console's user-memory size.** `sys_memory_get_user_memory_size`
+  answered fixed 256/192 MB constants, so the title read a 64 MB "ELF
+  usage" out of the total-avail gap and sized its heap at 137 MB; the
+  console's numbers give 20.7 MB and a 180 MB heap. The ch0 load exhausted
+  the heap it was short, a 40 KB allocation returned NULL and the screen
+  went black after the prologue's battle. `PS3_MEM_TRUTH` reports the real
+  numbers — total less containers, available less the ELF's PT_LOAD
+  footprint — and the game takes its full heap.
+- **FMOD's audio restart.** The second FMOD restart deadlocked: group
+  terminate left the lifted mixer blocked in its `stop 0x110` receive, the
+  group then refused to destroy, and FMOD rebuilt over a half torn-down
+  mixer and walked a DSP connection with a NULL input. `sys_spu_thread_group_terminate`
+  now stops the lifted threads.
 
 ## Building
 

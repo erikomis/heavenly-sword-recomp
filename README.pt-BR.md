@@ -15,13 +15,15 @@ autor.
 | | |
 | --- | --- |
 | [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Menu principal: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>O menu principal | [<img src="docs/screenshots/04-prologue-army.png" width="420" alt="O exército de Bohan avançando na cinemática do prólogo">](docs/screenshots/04-prologue-army.png)<br>A abertura do prólogo, em tempo real |
-| [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko no campo de batalha do prólogo">](docs/screenshots/03-prologue-battle.png)<br>Nariko na primeira batalha | [<img src="docs/screenshots/02-attract-video.png" width="420" alt="O vídeo de demonstração do menu">](docs/screenshots/02-attract-video.png)<br>O vídeo de demonstração do menu (Bink) |
+| [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko no campo de batalha do prólogo">](docs/screenshots/03-prologue-battle.png)<br>Nariko na primeira batalha | [<img src="docs/screenshots/05-past-the-load.png" width="420" alt="O jogo seguindo adiante no capítulo do prólogo">](docs/screenshots/05-past-the-load.png)<br>Além da carga de fase que antes deixava a tela preta |
+| [<img src="docs/screenshots/02-attract-video.png" width="420" alt="O vídeo de demonstração do menu">](docs/screenshots/02-attract-video.png)<br>O vídeo de demonstração do menu (Bink) | [<img src="docs/screenshots/06-chapter-select.png" width="420" alt="O menu a que o prólogo volta">](docs/screenshots/06-chapter-select.png)<br>O menu do retorno, com o CHAPTER SELECT destravado |
 
 > [!WARNING]
 > **Trabalho em andamento.** O jogo chega ao menu principal, instala os dados
-> e começa o prólogo com som; a primeira batalha é renderizada. Ainda não foi
-> jogado do começo ao fim, e a tela fica preta depois da primeira batalha do
-> prólogo (veja o roadmap).
+> e joga o prólogo até o fim — a cinemática de abertura, a primeira batalha,
+> a carga da fase atrás dela e o purgatório, com som — e volta ao menu com o
+> CHAPTER SELECT destravado. Os capítulos seguintes ainda não foram jogados
+> (veja o roadmap).
 > Não há releases: você compila a partir do seu próprio disco. Só macOS com
 > Apple silicon. O que falta está no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
@@ -36,8 +38,9 @@ Em 24/11/2026: boot → logos → o aviso de autosave → a instalação dos dad
 do jogo no HDD (1,6 GB) e o cache → a tela de título → **o menu
 principal** → Start New Game → o prólogo: a cinemática de abertura em tempo
 real e a primeira batalha da Nariko são renderizadas, e o mixer SPU do FMOD
-toca o som. Depois disso a tela fica preta (um vídeo e a carga de uma fase
-ainda por corrigir).
+toca o som → **a carga da fase ch0 com sua batalha, e depois o purgatório e
+o menu com o CHAPTER SELECT destravado**. Entrar no capítulo 1 em si é a
+fronteira (veja o roadmap).
 
 Coisas que este jogo precisou e nenhum port anterior precisou:
 
@@ -58,6 +61,20 @@ Coisas que este jogo precisou e nenhum port anterior precisou:
 - **`sys_spu_thread_receive_event`.** O FMOD Ex roda o mixer numa thread SPU
   raw que espera trabalho com `stop 0x110`; o toolkit não atendia isso em
   threads lifted, e a tela de título travava atrás do mutex do FMOD.
+- **O tamanho de memória do usuário do console.** O
+  `sys_memory_get_user_memory_size` respondia constantes fixas de 256/192
+  MB, o jogo lia um "uso do ELF" de 64 MB na diferença total-disponível e
+  criava um heap de 137 MB; os números do console dão 20,7 MB e um heap de
+  180 MB. A carga do ch0 esgotava o heap que faltava, uma alocação de 40 KB
+  voltava NULL e a tela ficava preta depois da batalha do prólogo. O
+  `PS3_MEM_TRUTH` relata os números reais — o total menos os containers, o
+  disponível menos a pegada PT_LOAD do ELF — e o jogo pega o heap inteiro.
+- **O reinício de áudio do FMOD.** O segundo reinício do FMOD travava: o
+  group terminate deixava o mixer lifted bloqueado no `receive` do
+  `stop 0x110`, o grupo se recusava a destruir, e o FMOD reconstruía sobre
+  um mixer desmontado pela metade e andava por uma conexão de DSP com
+  entrada NULL. O `sys_spu_thread_group_terminate` agora para as threads
+  lifted.
 
 ## Compilando
 
