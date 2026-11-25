@@ -548,6 +548,14 @@ static void hs_defaults(void)
      *     six to nine at once) spent over half their time in that rwlock in
      *     chapter 1. */
     setenv("SPU_MFC_LOOKUP_CACHE", "1", 0);
+    /* PS3RECOMP_RSX_PRESENT_THREAD=1  the present (the post filters, the copy
+     *     to the drawable, and in a headless run the wait for the GPU) moves
+     *     off the thread that walks the FIFO. That thread drained the RSX
+     *     commands and presented each frame too: about 12.5 + 7 ms of every
+     *     chapter 1 frame, 90% busy at 45 fps. With the present on its own
+     *     thread the fight reaches 60 at its start and 47-52 at its heaviest,
+     *     no frame dropped. */
+    setenv("PS3RECOMP_RSX_PRESENT_THREAD", "1", 0);
 }
 
 int main(int argc, char** argv)

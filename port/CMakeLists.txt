@@ -301,11 +301,15 @@ else()
         COMPILE_OPTIONS "-w;-ffp-contract=off")
 endif()
 
-# Without -O every guest load and store in the lifted code is a real call. -O1, not
-# higher: these are 170 MB of C++ each, and tools/build.sh still limits how many
-# compile at once and stops on low memory.
+# Without -O every guest load and store in the lifted code is a real call. The
+# Afro Samurai port this came from used -O1 because its chunks are 170 MB of C++
+# each; Heavenly Sword's 33 chunks are 7.5 MB on average (246 MB in all), and in
+# the chapter 1 fight the main thread is almost all lifted PPU code once the SPU
+# side no longer holds it back. HS_PPU_OPT picks the level (-O1 to go back);
+# tools/build.sh still limits how many compile at once and stops on low memory.
+set(HS_PPU_OPT "-O2" CACHE STRING "Optimization level for the lifted PPU chunks")
 if(NOT MSVC)
-    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-O1")
+    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "${HS_PPU_OPT}")
 endif()
 
 # The glue every guest load, store and import goes through. Unoptimized, each one is
