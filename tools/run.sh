@@ -17,6 +17,16 @@ if [ ! -x "$HS_BUILD/HeavenlySwordRecomp" ]; then
         || echo "run: compile primeiro com tools/build.sh" >&2
     exit 1
 fi
+# A manual session and a headless probe use the same GPU, VFS and saves.
+# Keep the fcntl lock across exec; the OS releases it when the game exits,
+# including crashes. Do not unlink this file (that would create a second lock).
+mkdir -p "$HS_ROOT/cache"
+zmodload zsh/system
+: >> "$HS_ROOT/cache/game.lock"
+if ! zsystem flock -t 0 -e -f hs_game_lock_fd "$HS_ROOT/cache/game.lock"; then
+    echo "run: outro jogo/probe esta em andamento; feche-o antes de iniciar esta sessao." >&2
+    exit 2
+fi
 "${0:A:h}/mount.sh"
 
 mkdir -p "$HS_VFS_ROOT"

@@ -72,19 +72,46 @@ tools/probe.sh <label> <seconds> [VAR=value ...]
   present save skips part of the flow:
   `mv rpcs3/dev_hdd0/home/00000001/savedata/BCUS98132-GAMEAUTOSAVE cache/save_backup/`.
 - Probes are muted (`PS3_AUDIO_MUTE=1`) and headless. Audio still runs.
+- A probe writes `<label>.meta.json` beside its log: executable SHA-256,
+  size and modification time, checkout revisions at launch, and a fixed list
+  of diagnostic/input settings. Compare binary hashes before comparing runs;
+  the checkout revision alone does not establish which sources built it.
+  The metadata is prepared before launch and does not prove the run succeeded.
+  `tools/probe.sh` now returns an early runner failure (including lock refusal)
+  to the caller; stopping at the requested time limit still returns success.
 - One probe at a time; they fight over the VFS and the saves tree.
+  This includes windowed manual play: `tools/run.sh` keeps an OS lock in
+  `cache/game.lock` across exec and refuses a second run. Leave the lock file
+  in place; the OS releases the lock on exit, even after a crash. Launch
+  through `tools/run.sh` so manual play and probes share this protection.
+- For hitch measurements, disable frame dumps and use `PS3_FTRACE` plus
+  `tools/frametimes.py <trace> --worst 10 --stall-ms 50`. Windowed frame
+  dumps wait for the GPU; frequent readback can affect the timing measured.
+  When images are needed, `PS3RECOMP_METAL_FRAME_DUMP_EVERY` sets the number
+  of presents between dumps (default 120; positive values up to 1000000).
+  Snapshot-copy intervals alone do not reduce GPU readback frequency.
 
 ## Reading a probe log
 
 The logs are the evidence trail; nearly everything below prints by
-default or behind a named env: boot memory (`[sys_memory]`), every guest
-flip with a timestamp (`GCM_FLIPCOUNT=1` — the frame rate), SPURS
+default or behind a named env: boot memory (`[sys_memory]`), guest flip
+counters with timestamps (`GCM_FLIPCOUNT=1`), SPURS
 job-manager traces (`SPURS_PM_CLAIMLOG`, `SPURS_PM_PIPE`, and
 `HS_PM_HDR=1` for the lifted policy module's joblist view), the
 lifted-code null-page guard (`[null-write]`/`[null-read]` by guest
 function), and the heap instrumentation (`HSALLOC`) that lives in the
 generated PPU chunks (see below). A frame dump can be checked blind: mean
 luminance and variance distinguish a black screen from a rendered scene.
+
+`GCM_FLIPCOUNT` logs every request through flip 400, then only every tenth.
+Use counter differences, not log-line counts (`tools/fliprate.py <log>
+--start <seconds> --end <seconds>`). This measures guest flip requests;
+`tools/frametimes.py` on a `PS3_FTRACE` capture measures present intervals.
+Inspect the frame dumps for the measured window before calling it gameplay:
+a loaded chapter WAD or intro FMV does not prove the battle is running, and
+an animated menu can keep requesting flips at 60 Hz. Luminance alone cannot
+identify the scene. In `ch1fps`, the 300 s and final dumps show the CHAPTER
+SELECT menu, so the 300–1500 s rate is not a chapter 1 gameplay baseline.
 
 ## The established debugging pattern
 
