@@ -535,6 +535,19 @@ static void hs_defaults(void)
      *     small-object arenas exhausted during the ch0 load (black screen
      *     after the prologue's first battle). */
     setenv("PS3_MEM_TRUTH", "1", 0);
+    /* GCM_WAITFLIP_PPU=2  cellGcmSetWaitFlip lets the PPU run one frame ahead
+     *     (still at most one frame per vblank), as on the console, where the
+     *     wait is a command for the RSX and not a stall of the PPU. Waiting
+     *     for its own frame's present cost about 16 ms of each chapter 1
+     *     frame; the title paces itself with its fence on the reference
+     *     register. Menus and cinematics stay at its 30, the logos at 60. */
+    setenv("GCM_WAITFLIP_PPU", "2", 0);
+    /* SPU_MFC_LOOKUP_CACHE=1  each SPU thread remembers its MFC engine
+     *     instead of taking the shared registry lock and walking the engine
+     *     list on every channel access. Havok's SPU tasks (about 12 a frame,
+     *     six to nine at once) spent over half their time in that rwlock in
+     *     chapter 1. */
+    setenv("SPU_MFC_LOOKUP_CACHE", "1", 0);
 }
 
 int main(int argc, char** argv)

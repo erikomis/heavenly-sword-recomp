@@ -4614,10 +4614,50 @@ index 30290c73..fe39740a 100644
  s32 sys_prx_get_module_id_by_name(const char* name, u64 flags, u32* id);
  
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index 4929d89c..0ad8d94d 100644
+index 4929d89c..96888711 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
-@@ -2304,6 +2304,7 @@ void cellGcm_rsx_process_fifo(void)
+@@ -786,6 +786,39 @@ void cellGcmSetWaitFlip(void)
+ #ifdef _WIN32
+     __declspec(dllimport) void __stdcall Sleep(unsigned long);
+ #endif  /* elsewhere: runtime/platform/win32_compat.h */
++    /* GCM_WAITFLIP_PPU: how long the calling PPU thread waits.
++     *   1 (default)  until the flip just requested has been shown.
++     *   2            one frame ahead: only until the flips requested before
++     *                the previous call have been shown.
++     *   0            not at all.
++     * On the console cellGcmSetWaitFlip only puts a wait in the command buffer
++     * -- the RSX, not the PPU, holds off until the previous flip has been shown
++     * -- so the PPU builds frame N+1 while frame N is displayed. Mode 1 makes
++     * the PPU wait for its own frame's present instead: Heavenly Sword spent
++     * about 16 ms of each chapter 1 frame here. Mode 2 lets it run one frame
++     * ahead and still caps it at one flip per vblank (mode 0 let its boot
++     * logos run at 500 frames a second, a title with no pacing of its own
++     * there). */
++    static int s_ppu_wait = -1;
++    if (s_ppu_wait < 0) { const char* e = getenv("GCM_WAITFLIP_PPU"); s_ppu_wait = e && *e ? atoi(e) : 1; }
++    if (s_ppu_wait == 0) return;
++    if (s_ppu_wait == 2) {
++        /* A completion marks every flip requested so far as shown, so the
++         * flip condition alone let two frames through per vblank (the boot
++         * logos ran at 118 a second). Also wait for a vblank since the last
++         * return: one frame per refresh at most, as with vsync. */
++        static u32 s_prev_req;            /* requests made before the previous call */
++        static u32 s_prev_vblank;
++        const u32 target = s_prev_req;
++        s_prev_req = s_flip_req_seq;
++        for (int i = 0; i < 64 && ((int32_t)(s_flip_tick_seq - target) < 0 ||
++                                   *(volatile u32*)&s_vblank_count == s_prev_vblank); i++) {
++            if (s_flip_pacing != 0) gcm_flip_adaptive_poll();
++            Sleep(1);
++        }
++        s_prev_vblank = *(volatile u32*)&s_vblank_count;
++        return;
++    }
+     for (int i = 0; i < 64 && s_flip_status == CELL_GCM_FLIP_STATUS_WAITING; i++) {
+         if (s_flip_pacing != 0) gcm_flip_adaptive_poll();
+         Sleep(1);
+@@ -2304,6 +2337,7 @@ void cellGcm_rsx_process_fifo(void)
      if (rc->scale < 1.0) gcm_report_clock_drain_begin(rc, get_timestamp_ns());
      gcm_rsx_process_fifo_unlocked();
      if (rc->scale < 1.0) gcm_report_clock_drain_end(rc, get_timestamp_ns());
@@ -4625,7 +4665,7 @@ index 4929d89c..0ad8d94d 100644
      ReleaseSRWLockExclusive(&s_gcm_fifo_lock);
      if (ft_t0) {
          const uint64_t t1 = ps3_ft_now();
-@@ -2373,6 +2374,11 @@ static void gcm_3d_method(rsx_state* st, u32 m, u32 v, int legacy_state_live, u3
+@@ -2373,6 +2407,11 @@ static void gcm_3d_method(rsx_state* st, u32 m, u32 v, int legacy_state_live, u3
       * publication (gcm_ref_publish below) instead of letting a
       * later fence in the same batch overwrite it. */
      if (m == 0x50) gcm_ref_push_at(g_rsx_last_reference, s_fifo_getoff);
@@ -4637,7 +4677,7 @@ index 4929d89c..0ad8d94d 100644
      /* NV4097_GET_REPORT: (type << 24) | offset into the report
       * area. Sample counts are not measured, so a ZPASS query
       * reports "visible" -- the conservative answer; reading 0
-@@ -2862,6 +2868,17 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2862,6 +2901,17 @@ static void gcm_rsx_process_fifo_unlocked(void)
                          ps3_ft_span(PS3_FT_SEMA, 0, s_sema_offset, v, s_ft_sema_t0, ps3_ft_now());
                          s_ft_sema_t0 = 0;
                      }
@@ -4655,7 +4695,7 @@ index 4929d89c..0ad8d94d 100644
                      if (m == 0x64u)      s_sema_offset = v;
                      else if (m == 0x6Cu) {
                          /* The RSX has fetched past a RELEASE before its
-@@ -2899,6 +2916,20 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2899,6 +2949,20 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  extern unsigned long long ps3_ms_now(void);
                  const unsigned long long now = ps3_ms_now();
                  if (!b_t0 || b_off != s_sema_offset || b_val != v) { b_off = s_sema_offset; b_val = v; b_t0 = now; }
@@ -4676,7 +4716,7 @@ index 4929d89c..0ad8d94d 100644
                  if (!blk_ms || now - b_t0 < blk_ms) {
                      if (PS3_FT_ON() && !s_ft_sema_t0) s_ft_sema_t0 = ps3_ft_now();
                      sem_blocked = 1; break;
-@@ -3057,7 +3088,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -3057,7 +3121,18 @@ static void gcm_rsx_process_fifo_unlocked(void)
                   * same reason the live engine does, and masks them itself. */
                  if (wdiag) { static int eng = -1;
                    if (eng < 0) eng = rsx_draw_engine_enabled();
@@ -4696,7 +4736,7 @@ index 4929d89c..0ad8d94d 100644
  
                  /* RSX_LIVE_FEED_DBG=1: what the FIFO actually carries. Counted
                   * for any run, live engine or not, so the method stream and the
-@@ -3692,6 +3734,31 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
+@@ -3692,6 +3767,31 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
  
      printf("[cellGcmSys] SetPrepareFlip(bufferId=%u)\n", bufferId);
  
@@ -4728,7 +4768,7 @@ index 4929d89c..0ad8d94d 100644
      gcm_set_current_display_buffer(bufferId);
      s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
      s_flip_request_count++;
-@@ -3714,6 +3781,15 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
+@@ -3714,6 +3814,15 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
  /* NID: 0x1BFAB6EE */
  CellGcmDisplayInfo* cellGcmGetDisplayBufferByFlipIndex(u32 index)
  {
