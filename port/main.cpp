@@ -563,6 +563,20 @@ static void hs_defaults(void)
      *     fi, fma) and Havok's are float code: the chapter 1 fight went from
      *     47-52 to 51-56 fps at its heaviest, the picture unchanged. */
     setenv("SPU_FLOAT_RZ", "1", 0);
+    /* PS3RECOMP_SPURS_READY_NOLOCK=1  cellSpursReadyCountStore stores the
+     *     ready count under the lock-line lock only, as one atomic store on
+     *     the console, instead of taking the SPURS instance and registry locks
+     *     that the coordinator and the five policy-module workers hold all the
+     *     time. The WWS job manager stores one for every batch it kicks: ~55
+     *     calls a chapter 1 frame at 27 us each, 1.66 ms a frame.
+     * PS3RECOMP_SPU_TASK_POOL=1  async SPU tasks (Havok's, ~12 a frame) run on
+     *     reused host threads instead of a new detached thread each, created
+     *     from the guest thread that starts them.
+     * Together the chapter 1 fight holds 57-60 fps at its heaviest (51-56
+     *     before); the ready-count store fell to 0.08 ms a frame and is called
+     *     a twentieth as often, as the jobs it polls for finish sooner. */
+    setenv("PS3RECOMP_SPURS_READY_NOLOCK", "1", 0);
+    setenv("PS3RECOMP_SPU_TASK_POOL", "1", 0);
 }
 
 int main(int argc, char** argv)
