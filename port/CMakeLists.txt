@@ -176,6 +176,18 @@ elseif(PORT_ENABLE_SPU)
     else()
         message(STATUS "Lifted SPU:      none found in ${SPU_DIR}")
     endif()
+    # The WWS job modules (0xC0DEC0DE headers in the EBOOT) the job manager's
+    # policy module streams into its job code buffer at LS 0x4000. Interpreted,
+    # chapter 1 ran at about 5 frames a second. tools/lift_jobmods.sh lifts them
+    # into spu/jobmods/; each registers as a verified region at its EBOOT address.
+    file(GLOB HS_JOBMODS CONFIGURE_DEPENDS "${SPU_DIR}/jobmods/*/spu_recomp.c")
+    if(HS_JOBMODS AND EXISTS "${SPU_DIR}/jobmods/jobmods_register.c")
+        list(LENGTH HS_JOBMODS HS_JOBMOD_COUNT)
+        message(STATUS "WWS job modules: ${HS_JOBMOD_COUNT}")
+        list(APPEND SPU_SOURCES ${HS_JOBMODS} "${SPU_DIR}/jobmods/jobmods_register.c")
+    else()
+        message(STATUS "  (no spu/jobmods -- WWS job modules run in the interpreter)")
+    endif()
 endif()
 
 add_executable(${PROJECT_NAME}

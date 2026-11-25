@@ -12,7 +12,8 @@
 #   analyse  toolkit tools/ppu_loader.py -> analysis/BCUS98132
 #   lift     toolkit tools/ppu_lifter.py -> recompiled/BCUS98132
 #   spu      extract the EBOOT's embedded SPU ELFs and lift them (tools/lift_spu.sh),
-#            and the WWS Job Manager policy module (tools/lift_pm.py)
+#            the WWS Job Manager policy module (tools/lift_pm.py) and the job
+#            modules it streams in (tools/lift_jobmods.sh)
 #   build    configure once if needed, then tools/build.sh (resource guards)
 #   launcher only when named (tools/rebuild.sh launcher): the desktop app in
 #            launcher/ (Tauri; needs Node 20+ and Rust) -> build/launcher/
@@ -68,7 +69,9 @@ for s in $steps; do
         "$PY" "$PS3RECOMP_DIR/tools/extract_spu_images.py" "$E" -o "$HS_ANALYSIS/spu"
         "$here/lift_spu.sh"
         # The WWS Job Manager policy module: raw bytes in the EBOOT, not an ELF.
-        "$PY" "$here/lift_pm.py" "$PS3RECOMP_DIR" "$E" "$HS_ROOT/port/spu" ;;
+        "$PY" "$here/lift_pm.py" "$PS3RECOMP_DIR" "$E" "$HS_ROOT/port/spu"
+        # Its job modules (0xC0DEC0DE headers in the EBOOT), interpreted otherwise.
+        "$here/lift_jobmods.sh" ;;
     build)
         say "build"
         if [ ! -f "$HS_BUILD/build.ninja" ]; then

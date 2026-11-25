@@ -12,9 +12,9 @@
 #   spu_0001  FMOD Ex SPU mixer (fmodex_spu.elf)
 #   spu_0002  Havok physics, integrate (hkspursintegrate_spu_gcc_release)
 #
-# The title's other SPU code -- the WWS Job Manager modules (*_spu_ps3.mod:
-# renderer, army, clipper, hair, flags...) -- is not in the EBOOT: it is
-# loaded from HS/global_wads/global.wad at run time.
+# The title's other SPU code is the WWS Job Manager's: its policy module
+# (tools/lift_pm.py) and the job modules it streams into LS 0x4000, twelve of
+# them linked into the EBOOT with 0xC0DEC0DE headers (tools/lift_jobmods.sh).
 #
 # Images whose executable segment carries a data tail get --code-end (end of
 # the last real function), set in SPU_CODE_END below when one is found.
