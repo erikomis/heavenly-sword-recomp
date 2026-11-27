@@ -42,6 +42,7 @@
  * passthrough to <windows.h>; off Windows the toolkit's shim supplies the same
  * names over pthreads and mmap, so the call sites below are written once. */
 #include "win32_compat.h"
+#include "host_worker_qos.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -302,6 +303,7 @@ static DWORD WINAPI frame_clock(LPVOID)
             fprintf(stderr, "[hs] game speed %d%% (vblank every %llu us)\n", pct, vblank_us);
         }
     }
+    fprintf(stderr, "[rsx clock] FIFO poll %d us, vblank %llu us\n", clock_us, vblank_us);
     unsigned long long next_tick = mono_us(), last_pump = 0;
     /* The flip request count at the last present, and when: a flip already
      * presented through the pending flag must not be presented again when
@@ -548,6 +550,13 @@ static void hs_defaults(void)
      *     six to nine at once) spent over half their time in that rwlock in
      *     chapter 1. */
     setenv("SPU_MFC_LOOKUP_CACHE", "1", 0);
+    /* Real worker QoS on macOS: clean same-save runs reached 58.54-59.63
+     * rendered FPS without >50ms stalls (C1:55.37FPS). Override with 0 to
+     * compare the original policy; no schedparam opt-out in the QoS path. */
+    setenv("PS3RECOMP_WORKER_QOS", "2", 0);
+    /* Poll the command FIFO more promptly without changing the independent
+     * 59.94Hz vblank. C6:59.47FPS over210s; 1000 restores the old idle wait. */
+    setenv("PS3_FRAMECLOCK_US", "100", 0);
     /* PS3RECOMP_RSX_PRESENT_THREAD=1  the present (the post filters, the copy
      *     to the drawable, and in a headless run the wait for the GPU) moves
      *     off the thread that walks the FIFO. That thread drained the RSX
@@ -675,6 +684,7 @@ int main(int argc, char** argv)
         pthread_attr_setstacksize(&attr, 256u * 1024u * 1024u);
         pthread_t th;
         auto body = [](void* a) -> void* {
+            ps3_host_worker_qos();
             boot_args* b = (boot_args*)a;
             b->rc = ppu_run(b->entry, b->stack_top);
             __atomic_store_n(&b->done, 1, __ATOMIC_RELEASE);

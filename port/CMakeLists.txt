@@ -308,8 +308,17 @@ endif()
 # side no longer holds it back. HS_PPU_OPT picks the level (-O1 to go back);
 # tools/build.sh still limits how many compile at once and stops on low memory.
 set(HS_PPU_OPT "-O2" CACHE STRING "Optimization level for the lifted PPU chunks")
+option(HS_PPU_SEPARATE_CONTEXT_MEMORY
+    "CPU contexts are allocated separately from guest RAM (Clang alias-analysis hint)" ON)
 if(NOT MSVC)
     set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "${HS_PPU_OPT}")
+endif()
+if(HS_PPU_SEPARATE_CONTEXT_MEMORY)
+    # ppu_run's context is on the host stack; other PPU contexts are in the
+    # host thread table. Neither is part of the mmap backing guest RAM. This
+    # is an allocation invariant, so HLE's TLS alias of a context stays valid.
+    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY
+        COMPILE_DEFINITIONS PPU_SEPARATE_CONTEXT_MEMORY=1)
 endif()
 
 # The glue every guest load, store and import goes through. Unoptimized, each one is
