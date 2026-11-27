@@ -42,9 +42,17 @@ class FrameTimesTests(unittest.TestCase):
     def test_default_output_has_no_stall_listing(self):
         self.assertNotIn('intervals >=', self.run_trace())
 
+    def test_sixty_fps_target_counts_short_hitches(self):
+        output = self.run_trace('--target-fps', '59.94')
+        self.assertIn('> 25 ms (1.5x a 60 fps frame): 4 (100.00%)', output)
+        self.assertIn('> 33 ms (2.0x a 60 fps frame): 2 (50.00%)', output)
+        self.assertIn('> 50 ms (1.5x a 30 fps frame): 2 (50.00%)', self.run_trace())
+
     def test_invalid_diagnostic_options(self):
         for args in (('--worst', '-1'), ('--stall-ms', 'nan'),
-                     ('--stall-ms', '0'), ('--skip', '-1')):
+                     ('--stall-ms', '0'), ('--skip', '-1'),
+                     ('--target-fps', '0'), ('--target-fps', 'nan'),
+                     ('--target-fps', 'inf')):
             with self.subTest(args=args), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as raised:
                     frametimes.main(['unused.ft', *args])

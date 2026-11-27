@@ -48,4 +48,9 @@ else
 fi
 dumps=("$out"/"$label"*.ppm(N))
 echo "probe: $(wc -l < "$log") log lines, ${#dumps} frame dumps"
+# The end stamp goes in the log because Darwin's CLOCK_MONOTONIC counts sleep
+# time: a run whose Mac slept mid-way has its guest pad schedule and ftrace
+# window fire at the wrong wall times, and only this stamp tells the two apart
+# afterwards (codex_vmx60_c10: 540 s requested, ~105 min of wall).
+date -u "+[probe] ended %Y-%m-%dT%H:%M:%SZ" >> "$log"
 exit $rc

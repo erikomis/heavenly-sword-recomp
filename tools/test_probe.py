@@ -41,6 +41,7 @@ class ProbeTests(unittest.TestCase):
                     result = subprocess.run(
                         ['zsh', str(tools / 'probe.sh'), 'fixture', '30',
                          'PS3_AUDIO_MUTE=0', 'PAD_SCRIPT=34:0x4000',
+                         'PS3_FRAMEGEN=off', 'PS3RECOMP_WORKER_QOS=2',
                          'PRIVATE_TOKEN=also-never-record-this'],
                         env=env, capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, code, result.stderr)
@@ -55,6 +56,8 @@ class ProbeTests(unittest.TestCase):
                     self.assertEqual(record['settings']['PS3_AUDIO_MUTE'], '0')
                     self.assertEqual(record['settings']['PS3RECOMP_METAL_HEADLESS'], '1')
                     self.assertEqual(record['settings']['PAD_SCRIPT'], '34:0x4000')
+                    self.assertEqual(record['settings']['PS3_FRAMEGEN'], 'off')
+                    self.assertEqual(record['settings']['PS3RECOMP_WORKER_QOS'], '2')
                     self.assertNotIn('PRIVATE_TOKEN', raw)
                     self.assertNotIn('never-record-this', raw)
 
