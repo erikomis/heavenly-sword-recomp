@@ -40,10 +40,14 @@ install to the HDD (1.6 GB) and its cache → the title screen → **the main
 menu** → Start New Game → the prologue: its real-time opening cinematic and
 Nariko's first battle render, FMOD's SPU mixer plays sound → **the ch0 level
 load and its battle, then purgatory and the menu with CHAPTER SELECT
-unlocked → chapter 1, whose fort battle runs at 38-45 fps at the start of
-the fight and 29-35 in its heaviest stretch** (logos at 60, menus and FMV
+unlocked → chapter 1 and its fort battle** (logos at 60, menus and FMV
 at 30). Playing the chapter through, and the rest of the game, is the
 frontier (see the roadmap).
+
+Clean courtyard probes reached **59.73–59.78 mean rendered FPS** over
+210 seconds, with no interval over 33 ms. Sustained 60 FPS remains unverified,
+and a mid-battle freeze can still invalidate a run. See
+[the measurement protocol and limitations](docs/performance.md).
 
 Things this title needed that no earlier port did:
 

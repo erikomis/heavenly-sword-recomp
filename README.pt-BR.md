@@ -42,9 +42,14 @@ principal** → Start New Game → o prólogo: a cinemática de abertura em temp
 real e a primeira batalha da Nariko são renderizadas, e o mixer SPU do FMOD
 toca o som → **a carga da fase ch0 com sua batalha, e depois o purgatório e
 o menu com o CHAPTER SELECT destravado → o capítulo 1, cuja batalha do
-forte roda a 38-45 fps no começo da luta e 29-35 no trecho mais pesado**
-(logos a 60, menus e FMV a 30). Jogar o capítulo inteiro, e o resto do
+forte é renderizada** (logos a 60, menus e FMV a 30). Jogar o capítulo inteiro, e o resto do
 jogo, é a fronteira (veja o roadmap).
+
+Os testes limpos do pátio registraram **59,73–59,78 FPS renderizados de
+média** em 210 segundos, sem nenhum intervalo acima de 33 ms. Os 60 FPS
+sustentados ainda não foram comprovados, e um travamento no meio da batalha
+ainda pode invalidar um run. Veja o
+[protocolo e as limitações](docs/performance.md).
 
 Coisas que este jogo precisou e nenhum port anterior precisou:
 

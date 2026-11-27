@@ -61,6 +61,20 @@
 - [ ] Uma sessão com controle: o layout de teclado já está; jogar um
       capítulo no pad.
 
+- [ ] Diagnosticar o travamento no meio da batalha que invalida os runs do
+      capítulo 1. Três probes em três binários diferentes travaram com a
+      mesma assinatura: o módulo de jobs WWS `spu_0000` rodando em círculos
+      numa linha de fila zerada (`ea=0x1BC02F80`, `0x1038ED80`), o módulo de
+      política do SPURS parado pelo watchdog de repetição, presents parados —
+      a thread da PPU que alimenta o sistema de jobs parou primeiro. É
+      anterior ao QoS, ao poll do FIFO e ao stage reuse (uns três probes em
+      quinze), e foi a perturbação que desqualificou os controles A1/B1. Veja
+      a [tabela dos travamentos](docs/performance.md).
+- [ ] Comprovar 60 FPS renderizados sustentados no pátio pesado; o par
+      limpo registrou médias de 59,73–59,78 FPS com quatro a cinco
+      intervalos >=25 ms e nenhum >=33 ms em 210 s. Medir a permutação
+      nativa no [protocolo com o mesmo save](docs/performance.md).
+
 ## Depois
 
 - [ ] O launcher (do port do Afro Samurai).

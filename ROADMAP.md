@@ -57,6 +57,20 @@
 - [ ] A pad session: the keyboard layout is in; play a chapter with a
       controller.
 
+- [ ] Diagnose the mid-battle freeze that invalidates chapter 1 runs. Three
+      probes on three different binaries froze with the same signature: the
+      WWS job module `spu_0000` spinning on an all-zero queue line
+      (`ea=0x1BC02F80`, `0x1038ED80`), the SPURS policy module halted by its
+      repeat watchdog, presents stopped — whatever PPU thread feeds the job
+      system stopped first. It predates the QoS, FIFO-poll and stage-reuse
+      changes (roughly three probes in fifteen), and it is the disturbance
+      that disqualified the A1/B1 controls. See
+      [the freeze table](docs/performance.md).
+- [ ] Verify sustained 60 rendered FPS in the heavy courtyard; the clean
+      paired runs reached 59.73–59.78 mean FPS with four to five intervals
+      >=25 ms and none >=33 ms over 210 s. Measure native byte permutation
+      with the [same-save protocol](docs/performance.md).
+
 ## Later
 
 - [ ] The launcher (from the Afro Samurai port).
