@@ -1,0 +1,150 @@
+// A fake Tauri backend so the built frontend can be looked at in a plain
+// browser (the screenshots in docs/screenshots). Injected before the page
+// loads:
+//
+//   npm run build && npx vite preview --port 4173
+//   # then, e.g. with Playwright: page.addInitScript({ path: "scripts/ui-mock.js" })
+//
+// It answers the commands the window calls with a built port, a mounted disc,
+// saves and a log, and no art (the art only ever comes from the player's
+// disc). window.__UI_MOCK__ = { noBuilds: true }, { noDisc: true } or
+// { running: true }, set by an earlier init script, shows those states
+// instead; { oldBuild: true } is a build from before the window, filter,
+// shader-cache, parallel-skinning, audio and controls-file options,
+// { remapped: true } a player's input.toml with a few changes, { appUpdate:
+// true } a newer launcher on offer and { updatedFrom: true } the start after
+// an update.
+(() => {
+  const flags = window.__UI_MOCK__ || {};
+  const home = "/Users/player";
+  const data = `${home}/Library/Application Support/heavenly-sword-recomp`;
+  const settings = {
+    uiLang: flags.lang || "pt-BR", portDir: "", discPath: "", discImage: `${home}/Games/Heavenly Sword.iso`, autoMount: true, playDir: "",
+    gameLang: "", windowSize: "1920x1080", windowMode: "windowed", display: "", vsync: true, upscale: "", resScale: "",
+    gameIcon: false, aa: "fxaa", sharpen: 0.2, aniso: 4, gammaOverride: false, gamma: 1, vibrance: 0, contrast: 1,
+    vignette: 0, grain: 0, lutPath: "", lutStrength: 1, inputMode: "both", mouse: false, mouseSens: 1, mouseInvertY: false,
+    mouseInvertX: false, mouseDeadzone: 30, mouseCapture: true, rumble: true, rumbleStrength: 100, audioVolume: 100,
+    audioMute: false, audioDevice: "", audioDownmix: false,
+    showFps: false, shaderCache: true, parallelJobs: true, highPriority: true, frameClockUs: 1000, keepAwake: true,
+    video: true, ffmpegAvcodec: "", ffmpegAvutil: "", quietLog: true, extraEnv: "", rebuildSteps: [], jobs: 0,
+    saveBackupsKeep: 10, autoUpdateCheck: true,
+  };
+  const features = flags.oldBuild
+    ? []
+    : ["PS3RECOMP_FULLSCREEN", "PS3RECOMP_MSL_CACHE", "PS3_AA", "PS3_AUDIO_VOLUME", "PS3_GRAIN", "PS3_INPUT_MAP", "PS3_QUIT_GRACE_MS",
+       "PS3_RES_SCALE", "PS3_UPSCALE", "PS3_WINDOW_MODE", "SPURS_JC_JOBLIST_PAR"];
+  // the port's layout (input_map.rs, port_defaults): every control, "" = unbound
+  const controls = ["cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select",
+    "up", "down", "left", "right", "ls_up", "ls_down", "ls_left", "ls_right", "rs_up", "rs_down", "rs_left", "rs_right"];
+  const layout = (pairs) => Object.fromEntries(controls.map((c) => [c, pairs[c] ? [pairs[c]] : []]));
+  const inputDefaults = () => ({
+    keyboard: layout({ cross: "Z", circle: "X", square: "A", triangle: "S", l1: "Q", r1: "W", l2: "1", r2: "2", start: "Return", select: "Tab",
+      up: "Up", down: "Down", left: "Left", right: "Right", ls_up: "Up", ls_down: "Down", ls_left: "Left", ls_right: "Right" }),
+    mouseButtons: layout({}),
+    controller: layout({ cross: "a", circle: "b", square: "x", triangle: "y", l1: "leftshoulder", r1: "rightshoulder",
+      l2: "lefttrigger", r2: "righttrigger", l3: "leftstick", r3: "rightstick", start: "start", select: "back",
+      up: "dpup", down: "dpdown", left: "dpleft", right: "dpright" }),
+  });
+  const inputMap = { path: `${data}/input.toml`, exists: !!flags.remapped, bindings: inputDefaults(), defaults: inputDefaults() };
+  if (flags.remapped) Object.assign(inputMap.bindings.keyboard, { cross: ["Space"], ls_up: ["W"], ls_down: ["S"], ls_left: ["A"], ls_right: ["D"], square: ["J"], triangle: ["I"] });
+  const now = Math.floor(Date.now() / 1000);
+  const root = `${home}/Developer/heavenly-sword-recomp`;
+  const builds = {
+    root, exe: `${root}/build/BCUS98132/HeavenlySwordRecomp`, ebootElf: `${root}/game/EBOOT.elf`,
+    ok: true, missing: [], rebuildSh: `${root}/tools/rebuild.sh`, builtAt: now - 3600 * 3,
+  };
+  const disc = flags.noDisc
+    ? { root: null, title: "", titleId: "", appVer: "", image: null, ours: false, mounted: [] }
+    : { root: "/Volumes/HEAVENLY_SWORD", title: "Heavenly Sword", titleId: "BCUS98132", appVer: "01.00", image: `${home}/Games/Heavenly Sword.iso`, ours: true, mounted: ["/Volumes/HEAVENLY_SWORD"] };
+  const slot = (name, kind, sub, mod, hash) => ({
+    name, kind, title: kind === "profile" ? "Heavenly Sword" : "", subtitle: sub, detail: "", modified: mod,
+    bytes: 649784, path: `/saves/${name}`, icon: null, hash,
+  });
+  const log = [
+    "[rsx] Metal backend init OK -- window open",
+    "[cellSysutil] system language 1 (host)",
+    "[cellVdec] FFmpeg libavcodec loaded",
+    "[cellSaveData] stat callback returned error -4",
+    "[RSX FPS] display=30.00 guest=30.00 avg_ms=33.30 p95_ms=42.10 max_ms=56.80 age_s=0.00",
+    "[hle] stub cellNetCtlGetInfo (offline)",
+    "[RSX FPS] display=29.00 guest=29.00 avg_ms=34.50 p95_ms=43.40 max_ms=61.10 age_s=0.00",
+  ].join("\n") + "\n";
+  const answers = {
+    get_settings: () => settings,
+    save_settings: () => null,
+    get_status: () => ({
+      builds: flags.noBuilds ? { ...builds, ok: false, exe: null, ebootElf: null, missing: ["build/BCUS98132/HeavenlySwordRecomp", "game/EBOOT.elf"], builtAt: 0 } : builds,
+      disc, icon: null, background: null,
+      lastSave: { name: "BCUS98132", title: "Heavenly Sword", subtitle: "Chapter 1", modified: now - 3600 * 5, folder: "/saves" },
+      gameRunning: !!flags.running, otherGameRunning: false, rebuildRunning: false, playDir: data, dataRoot: data,
+      hostSupported: true, experimental: false, os: "macos", appBundle: "/Applications/Heavenly Sword Launcher.app", finderIcon: false, version: "0.1.0",
+      features,
+    }),
+    get_input_map: () => inputMap,
+    save_input_map: (a) => {
+      Object.assign(inputMap, { exists: true, bindings: a.bindings });
+      return inputMap.path;
+    },
+    reset_input_map: () => Object.assign(inputMap, { exists: settings.mouse, bindings: inputDefaults() }),
+    list_screens: () => ["Built-in Retina Display", "DELL U2720Q"],
+    disc_status: () => disc,
+    find_port_dirs: () => [builds],
+    check_updates: (a) => ({
+      sources: { git: true, branch: "main", commit: "1a2b3c4", subject: "Launcher", commitTime: now - 7200, upstream: "origin/main", behind: 0, ahead: 0, dirty: 0, sourcesTime: now - 7200, fetched: !!a.online, error: null },
+      rebuildNeeded: false, builtAt: builds.builtAt,
+      app: flags.appUpdate
+        ? { current: "0.1.0", checked: !!a.online, latest: "0.2.0", newer: !!a.online, url: "https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.2.0", notes: "Launcher v0.2.0.", pubDate: null, disabled: false, error: null, installBlocker: "platform", installedPending: null, updatedFrom: null }
+        : { current: "0.1.0", checked: !!a.online, latest: "0.1.0", newer: false, url: null, notes: null, pubDate: null, disabled: false, error: null, installBlocker: "platform", installedPending: null, updatedFrom: flags.updatedFrom ? "0.0.9" : null },
+    }),
+    install_update: () => "0.2.0",
+    restart_app: () => null,
+    steam_status: () => ({ available: true, installed: true, running: false, users: 1, added: 0 }),
+    shader_cache_info: () => ({ path: `${data}/shader-cache`, bytes: 18400000, files: 1240 }),
+    report_info: () => (flags.running ? { dir: "/r/x", id: "20261022-190000", live: true, debug: true, captures: 1, pending: false, passes: 64, bytes: 210000000, logBytes: 9000000, duration: 300, exit: null, stopped: false, crashReport: false, zip: null, zipBytes: 0, triage: null } : null),
+    report_list: () => [
+      { dir: "/r/20261022-181500", id: "20261022-181500", live: false, debug: true, captures: 2, pending: false, passes: 64, bytes: 286000000, logBytes: 41200000, duration: 1874, exit: "signal=15", stopped: true, crashReport: false, zip: null, zipBytes: 0,
+        triage: { errors: 3, warnings: 41, lines: 120000, fpsAvg: 30.4, fpsMin: 21.5, stale: false, md: "/r/triage.md",
+          top: [
+            { severity: "error", title: "[cellSaveData] stat callback returned error -#", count: 3, firstLine: 812 },
+            { severity: "warning", title: "[hle] stub cellNetCtlGetInfo (offline)", count: 38, firstLine: 1204 },
+          ] } },
+    ],
+    check_prereqs: () => ({
+      supported: true, clt: true,
+      checks: ["xcode-clt", "deps", "disc", "toolkit", "venv", "keys", "disk", "builds"].map((n) => ({ level: "ok", name: n, message: n === "disk" ? "42 GB free: enough" : "ok", key: "", vars: {}, path: null, optional: false })),
+      ok: true, deps: true, brew: true, brewMissing: [], sources: root, elfs: !flags.noBuilds, disc: !flags.noDisc,
+      buildsOk: !flags.noBuilds, freeGb: 42, needGb: flags.noBuilds ? 6 : 0,
+    }),
+    saves_overview: () => ({
+      port: [slot("BCUS98132", "profile", "Chapter 1", now - 3600 * 5, "a1")],
+      rpcs3: [slot("BCUS98132", "profile", "Chapter 1", now - 86400 * 9, "a0")],
+      rpcs3Users: ["00000001"], rpcs3User: "00000001",
+      backups: [{ id: "20261022-171500-port-auto", created: now - 3600 * 6, reason: "auto", side: "port", user: "", slots: ["BCUS98132"], titles: { BCUS98132: "Chapter 1" }, bytes: 649784 }],
+      portDir: "/x/savedata", rpcs3Dir: "/x/rpcs3", backupsDir: "/x/save-backups", gameRunning: false, rpcs3Running: false,
+    }),
+    launch_preview: () => `cd '${data}' && PS3_VFS_ROOT='${data}/dev_hdd0/disc/BCUS98132' PS3_HDD0_ROOT='${data}/dev_hdd0' PS3_HDD1_ROOT='${data}/dev_hdd1' PS3_GAMEDATA_ROOT='${data}' PS3_BOOT_PATH=/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN PS3_TITLE='Heavenly Sword' AUDIO_ELASTIC=1 PS3RECOMP_FFMPEG_AVCODEC=/opt/homebrew/lib/libavcodec.dylib PS3RECOMP_FFMPEG_AVUTIL=/opt/homebrew/lib/libavutil.dylib PS3RECOMP_METAL_WINDOW=1920x1080 PS3_AA=fxaa PS3_SHARPEN=0.20 PS3_ANISO=4 PS3_INPUT_MAP=${flags.remapped ? `'${data}/input.toml'` : `${root}/port/input.toml`} PS3_MOUSE=0 PS3RECOMP_MSL_CACHE='${data}/shader-cache' PS3_VERBOSE=0 /usr/bin/caffeinate -i ${root}/build/BCUS98132/HeavenlySwordRecomp ${root}/game/EBOOT.elf > '${data}/last.log' 2>&1`,
+    read_game_log: () => ({ path: `${data}/last.log`, exists: true, size: log.length, modified: now - 120, text: log, truncated: false }),
+    log_paths: () => ({ game: `${data}/last.log`, saves: "/x/savedata", play: data, data }),
+    take_play_request: () => false,
+    take_start_view: () => null,
+  };
+  let cb = 0;
+  window.__TAURI_INTERNALS__ = {
+    invoke: async (cmd, args) => {
+      if (cmd.startsWith("plugin:event|")) return cmd.endsWith("listen") ? ++cb : null;
+      if (cmd.startsWith("plugin:dialog|")) return null;
+      if (cmd === "save_settings") Object.assign(settings, args.settings);
+      const f = answers[cmd];
+      if (!f) {
+        console.warn("ui-mock: no answer for", cmd, args);
+        return null;
+      }
+      return f(args || {});
+    },
+    transformCallback: () => ++cb,
+    unregisterCallback: () => {},
+    convertFileSrc: (p) => p,
+    metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+})();
