@@ -2,81 +2,226 @@
 
 🌐 [English](ROADMAP.md) · **Português (BR)**
 
-## Feito
+Estado do port nativo de Heavenly Sword (`BCUS98132`, disco v01.00) para
+macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
-- [x] Boot pela CRT (seis TOCs: todo stub de troca de TOC vira função).
-- [x] Policy module do WWS Job Manager com lift e rodando.
-- [x] Timebase lido via `mfspr` (logos e toda transição temporizada).
-- [x] Mixer SPU do FMOD Ex: lift simples, `receive_event` atendido; som.
-- [x] Instalação dos dados do jogo no HDD e o cache do sistema.
-- [x] Tela de título, **menu principal**, vídeo de demonstração do menu,
-      cinemática de abertura do prólogo e primeira batalha.
-- [x] O tamanho de memória do usuário do console.
-      `sys_memory_get_user_memory_size` respondia constantes fixas de
-      256/192 MB; o jogo lia um "uso do ELF" de 64 MB na diferença
-      total-disponível e criava um heap de 137 MB em vez dos 180 MB do
-      console. A carga do ch0 esgotava o heap que faltava e a tela ficava
-      preta. `PS3_MEM_TRUTH` relata os números reais e o jogo pega o heap
-      inteiro.
-- [x] O reinício de áudio do FMOD. O `sys_spu_thread_group_terminate`
-      deixava o mixer lifted bloqueado no `receive` do `stop 0x110`; o
-      grupo então se recusava a destruir e o FMOD reconstruía sobre um
-      mixer desmontado pela metade, andando por uma conexão de DSP com
-      entrada NULL. O terminate agora para as threads, e os grupos
-      terminam e se destroem limpo — e a saída do mixer não dispara mais o
-      limite de profundidade de chamadas lifted.
-- [x] O prólogo até o fim: a carga da fase ch0, a batalha, e o retorno ao
-      menu com o CHAPTER SELECT destravado. Teclado e mouse num layout de
-      jogo de combate.
-- [x] Entrar no capítulo 1 e executar sua batalha no forte em probes.
-- [x] Fazer o lift dos doze módulos de job do WWS embutidos no EBOOT e das
-      entradas indiretas dos métodos virtuais do Havok, removendo o gargalo
-      do interpretador observado nos probes do capítulo 1.
-- [x] Deixar a PPU trabalhar um quadro à frente (`GCM_WAITFLIP_PPU=2`) e
-      guardar o engine MFC de cada thread SPU (`SPU_MFC_LOOKUP_CACHE=1`).
-      O commit `cc79708` relata 38–45 fps no início da batalha do capítulo 1
-      e 29–35 no trecho mais pesado; falta confirmar esses números com um
-      novo trace capturado.
+## Visão geral (2026-11-30)
 
-## Agora
+- **Roda:** boot, logos, a instalação dos dados do jogo, a tela de título, o
+  menu principal e o vídeo de apresentação dele, o prólogo inteiro
+  (cinemática de abertura, primeira batalha, o carregamento do ch0, o
+  purgatório), a volta ao menu com CHAPTER SELECT liberado e a batalha do
+  forte do capítulo 1. Com som o tempo todo. Capturas no [README](README.pt-BR.md).
+- **Velocidade:** 59,73–59,78 fps de média em 210 s em probes limpas do
+  pátio, nenhum quadro acima de 33 ms (menus e FMV nos 30 do jogo). Os 60
+  sustentados na luta mais pesada ainda precisam ser confirmados
+  ([protocolo](docs/performance.md)).
+- **O único bloqueio conhecido:** um travamento raro no meio da batalha,
+  cerca de 1 execução em 40 no build atual (abaixo).
+- **App:** o launcher (do port do Afro Samurai) e uma entrada no
+  RecompLauncher chegaram em 2026-11-30; ainda sem release empacotada.
+- **Ainda não:** o capítulo 1 jogado até o fim, o resto da história, uma
+  sessão inteira com controle, Windows e Linux.
 
-- [ ] Investigar as engasgadas rápidas relatadas no combate manual do forte.
-      Repetir a cena sozinha, sem dumps de imagem, e examinar os maiores
-      intervalos de apresentação com `tools/frametimes.py --worst 10
-      --stall-ms 50`. A sessão original coincidiu com um probe e usou leitura
-      de imagem da GPU; ela não permite isolar a causa. O script de execução
-      agora impede sessões simultâneas, e o modo silencioso suprime as
-      mensagens frequentes de tarefas SPU.
-- [ ] Corrigir o script de navegação automática e confirmar visualmente a
-      jogabilidade antes de medi-la. No probe local `ch1fps`, as capturas de
-      300 s e do final mostram o menu CHAPTER SELECT; os 59,28 pedidos de
-      flip/s entre 300–1500 s não validam o combate do capítulo 1.
-- [ ] Jogar o capítulo 1 até o fim e validar checkpoints, transições e
-      reinícios de áudio além dos probes da batalha no forte.
-- [ ] Capturar uma referência reproduzível de desempenho do capítulo 1 com
-      os padrões atuais: registrar build, script de entrada e cena, e comparar
-      os tempos de quadro com `tools/frametimes.py`, incluindo p95/p99.
-- [ ] Verificar nos próximos capítulos se novos módulos SPU ou entradas
-      indiretas caem no interpretador, e fazer o lift conforme forem observados.
-- [ ] Uma sessão com controle: o layout de teclado já está; jogar um
-      capítulo no pad.
+---
 
-- [ ] Diagnosticar o travamento no meio da batalha que invalida os runs do
-      capítulo 1. Três probes em três binários diferentes travaram com a
-      mesma assinatura: o módulo de jobs WWS `spu_0000` rodando em círculos
-      numa linha de fila zerada (`ea=0x1BC02F80`, `0x1038ED80`), o módulo de
-      política do SPURS parado pelo watchdog de repetição, presents parados —
-      a thread da PPU que alimenta o sistema de jobs parou primeiro. É
-      anterior ao QoS, ao poll do FIFO e ao stage reuse (uns três probes em
-      quinze), e foi a perturbação que desqualificou os controles A1/B1. Veja
-      a [tabela dos travamentos](docs/performance.md).
-- [ ] Comprovar 60 FPS renderizados sustentados no pátio pesado; o par
-      limpo registrou médias de 59,73–59,78 FPS com quatro a cinco
-      intervalos >=25 ms e nenhum >=33 ms em 210 s. Medir a permutação
-      nativa no [protocolo com o mesmo save](docs/performance.md).
+## O que falta para ficar 100% jogável
 
-## Depois
+### Bloqueios
 
-- [ ] O launcher (do port do Afro Samurai).
-- [ ] O que o patch do toolkit já traz: menu e HUD dentro do jogo,
-      DualSense, geração de quadros, supersampling, filtros de imagem.
+- [ ] **O travamento no meio da batalha.** A imagem para enquanto o som
+      continua. O que já está provado:
+  - A thread principal da PPU dorme no semáforo leve do gerenciador de jobs
+    (`func_00E24108` → `func_00B6FD7C` → `sys_event_queue_receive`), o
+    semáforo de "PPU ociosa" em `[jobmgr+0x4C]`, na fila 5 ou 6. Quem o posta
+    é o gerenciador de jobs da PPU, depois de baixar a contagem de espera, e,
+    do lado da SPU, o post de semáforo dos job modules (`spu_0000`
+    `0x1C298`, que manda o "acorda" por `0x24A50`).
+  - No travamento, todas as tasks SPU do Havok estão paradas: quatro esperam
+    no semáforo de trabalho vazio (`[jobmgr+0x54]`, fila 7, postado só pela
+    thread principal), as outras nos laços do bitmap de slots. Todo o
+    trabalho foi pego, e mesmo assim a thread principal ainda espera alguma
+    coisa: uma conclusão ou o "acorda" dela se perdeu.
+  - Descartados: uma atualização perdida entre o `stwcx` da PPU e o `PUTLLC`
+    da SPU (o bitmap de reserva nunca é limpo, o `PUTLLC` compara a linha
+    inteira sob a trava da lock line); o pool de tasks sozinho (uma execução
+    antiga, sem o pool, também travou); uma palavra velha no mailbox de
+    entrada da SPU fazendo o `0x24A50` pular o envio (um rastreio
+    `[HSDBG send-skip]` nunca disparou em 10 execuções, e cada task começa
+    com um contexto novo).
+  - Frequência: 1 travamento nas 13 primeiras execuções no código atual,
+    depois 0 em 35 execuções com o rastreio completo das filas de eventos
+    ligado (`PS3_EVTQ_RING=all`). Ou o rastreio (um timestamp e operações
+    atômicas em cada envio e recebimento) fecha a janela da corrida, ou o
+    travamento é mais raro do que parecia.
+  - Próximo passo: caçar com o rastreio desligado (ou numa versão só com
+    contadores, sem ler o relógio) para ver se o travamento volta, e então
+    ler, no momento do travamento, se o "acorda" da SPU para aquele semáforo
+    chegou a ser enviado.
+- [ ] **Jogar o capítulo 1 até o fim** e validar os checkpoints, as
+      transições e os reinícios do áudio além das probes da batalha do
+      forte.
+- [ ] **O resto da história:** conferir em cada capítulo seguinte se há
+      módulos SPU novos ou entradas indiretas que caem no interpretador, e
+      traduzi-los conforme aparecerem.
+
+### Estabilidade
+
+- [ ] Engasgos curtos relatados em combate manual no forte. Rodar a mesma
+      cena sozinha, sem frame dumps, e olhar os piores intervalos de
+      apresentação com `tools/frametimes.py --worst 10 --stall-ms 50`; o
+      relato original coincidiu com uma probe automática e usou leitura da
+      GPU, então não isola a causa.
+- [ ] Corrigir o script automático de navegação entre capítulos e confirmar
+      o gameplay pela imagem antes de medir: na probe antiga `ch1fps` os
+      dumps mostravam o menu CHAPTER SELECT, então a taxa dela não serve de
+      base para o capítulo 1.
+
+### Gráficos
+
+- [ ] Conferir neste jogo, numa janela, os recursos de imagem do toolkit:
+      resolução interna, upscaling MetalFX, FXAA e SMAA, nitidez, filtro
+      anisotrópico, os filtros de cor e a geração de quadros.
+- [ ] Comparar algumas cenas com uma captura de referência (RPCS3 ou o
+      console) para achar efeitos faltando.
+
+### Saves
+
+- [x] O jogo grava e carrega o autosave (`BCUS98132-GAMEAUTOSAVE`), que as
+      probes usam para começar sempre do mesmo ponto.
+- [ ] Conferir salvar e carregar nos checkpoints de cada capítulo.
+
+### Controles
+
+- [x] Teclado e mouse: um layout para jogo de luta corpo a corpo (WASD,
+      câmera no mouse, J/I/K/L para os botões de ação, Q/E para as posturas),
+      remapeável.
+- [ ] Uma sessão inteira com controle (DualSense, DualShock 4, Xbox):
+      botões, vibração, as posturas, os trechos com Sixaxis.
+
+### Recompilação
+
+- [x] Um comando a partir do disco (`tools/install.sh`), que continua de onde
+      parou depois de uma falha; as etapas uma a uma com o `tools/rebuild.sh`.
+- [ ] Uma recompilação limpa num segundo Mac, a partir de um clone novo, para
+      provar que o processo não depende do estado desta máquina.
+
+## Depois de jogável (melhorias)
+
+### Gráficos e resolução
+
+- [ ] Ultrawide (21:9 / 32:9): o `PS3_ASPECT` do toolkit do port do inFAMOUS
+      2 ainda não está neste patch do toolkit.
+- [ ] Ícones de botão que acompanham o controle (Xbox, teclado), como nos
+      ports do Afro Samurai e do inFAMOUS 2; precisa achar as texturas dos
+      avisos deste jogo.
+- [ ] HDR (EDR) e upscaling temporal: não começados; os temporais precisam
+      de vetores de movimento.
+
+### App para instalar e jogar (launcher)
+
+- [x] O app de desktop, a partir do launcher do port do Afro Samurai:
+      instalar a partir do disco, recompilar, jogar, ajustes de gráficos /
+      desempenho / jogo / controles, gerenciador de saves, modo debug e
+      visualizador de log, o ícone do disco, atalho Jogar, Adicionar à Steam
+      (2026-11-30).
+- [x] RecompLauncher: `recomplauncher.json`, o `--prepare` / `--play` sem
+      janela, um zip para a listagem (2026-11-30).
+- [ ] Uma primeira release empacotada (`.dmg` e o zip do RecompLauncher), com
+      o bundle inteiro assinado ad hoc e conferido com `codesign --verify
+      --deep --strict`, sem caminhos da pasta pessoal em nenhum arquivo.
+- [ ] Atualização automática, como no app do inFAMOUS 2, quando houver
+      releases.
+- [ ] Um teste em janela de todas as páginas do app com este jogo.
+
+### Desempenho
+
+- [ ] 60 fps renderizados sustentados na luta mais pesada do pátio; as
+      execuções pareadas limpas chegaram a 59,73–59,78 de média, com quatro
+      a cinco intervalos ≥25 ms e nenhum ≥33 ms em 210 s.
+- [ ] As esperas ativas da thread principal nos contadores das lanes do WWS
+      (`func_00CAE0E8` / `func_00CADCC8`, cerca de 10% do tempo dela):
+      acordar as lanes de job mais cedo em vez de girar.
+- [ ] Permutação de bytes nativa e os helpers NEON de VMX/SPU, medidos com o
+      [protocolo do mesmo save](docs/performance.md).
+
+### Outras plataformas
+
+- [ ] Windows e Linux: o toolkit compila lá; o port, os scripts de build e o
+      app precisam do trabalho que os outros ports fizeram.
+
+### Fora do escopo por enquanto
+
+- Outras regiões e versões do disco (só o `BCUS98132` v01.00 é suportado; o
+  EBOOT e os módulos SPU dele seriam outros).
+
+## Feito e concluído
+
+### Boot e pipeline
+
+- [x] Estrutura do port, runner e ferramentas do port do Afro Samurai; o
+      toolkit no upstream v0.20.0 com o patch dele trazido junto.
+- [x] Boot pelo runtime C: todo stub de troca de TOC é uma função (seis
+      TOCs, 4.888 stubs).
+- [x] A base de tempo lida pelo `mfspr` TBL/TBU (logos, toda transição
+      cronometrada).
+- [x] Inglês a menos que o `PS3_LANG` diga outra coisa.
+
+### Do menu ao gameplay
+
+- [x] Instalação dos dados do jogo no HDD (1,6 GB) e o cache do sistema.
+- [x] Tela de título, **menu principal**, o vídeo de apresentação do menu, a
+      cinemática de abertura do prólogo e a primeira batalha.
+- [x] O tamanho da memória de usuário do console: o `PS3_MEM_TRUTH` informa
+      os números reais, o jogo pega o heap inteiro de 180 MB e o
+      carregamento do ch0 não fica mais preto.
+- [x] O prólogo vai até o fim: o carregamento do ch0, a batalha dele, o
+      purgatório e o menu com CHAPTER SELECT liberado.
+- [x] Entrada no capítulo 1, com a batalha do forte rodando em probes.
+
+### Som
+
+- [x] O mixer SPU do FMOD Ex traduzido direto, `sys_spu_thread_receive_event`
+      atendido para threads traduzidas: som.
+- [x] O reinício do áudio do FMOD: o `sys_spu_thread_group_terminate` para as
+      threads traduzidas, e os grupos terminam e são destruídos sem erro.
+
+### Desempenho
+
+- [x] O policy module do WWS Job Manager traduzido (bytes SPU crus no EBOOT),
+      depois os doze job modules e as entradas de métodos virtuais do Havok:
+      nada no capítulo 1 roda no interpretador de SPU (5 → 15–18 → 41–48
+      fps).
+- [x] A PPU roda um quadro à frente (`GCM_WAITFLIP_PPU=2`); as threads SPU
+      guardam o motor MFC delas (`SPU_MFC_LOOKUP_CACHE=1`).
+- [x] Apresentação na própria thread; modo de ponto flutuante nativo da SPU;
+      a contagem de prontos do SPURS sem a trava da instância; QoS dos
+      workers e leitura do FIFO a cada 100 µs: o capítulo 1 a 59,7–59,8 fps de
+      média em probes limpas.
+
+### Controles
+
+- [x] Um layout de teclado e mouse para jogo de luta corpo a corpo
+      (`port/input.toml`).
+
+### Ferramentas e infraestrutura
+
+- [x] `tools/build.sh`: um build por vez, para quando a memória ou o disco
+      ficam baixos.
+- [x] `tools/probe.sh`: execuções sem janela com uma trava dividida com o
+      jogo manual, metadados ao lado de cada log (hash do binário, revisões,
+      ajustes), scripts de controle, frame dumps e snapshots.
+- [x] `tools/fliprate.py` e `tools/frametimes.py` para números de fps
+      honestos; [o protocolo de medição do capítulo 1](docs/performance.md).
+- [x] `PS3_EVTQ_RING`: um anel por fila com os últimos envios, recebimentos e
+      envios da SPU, despejado quando um recebimento fica bloqueado por mais
+      de 4 s (a caça ao travamento).
+- [x] [`AGENTS.md`](AGENTS.md): o manual de operação para quem (pessoa ou
+      agente) trabalha aqui.
+
+## Retribuindo
+
+As mudanças no toolkit ficam num único patch
+([`patches/ps3recomp-d81c393e-hs.patch`](patches/)); as que ajudam todos os
+ports vão para o [ps3recomp](https://github.com/sp00nznet/ps3recomp) como
+pull requests. Abertos agora: #854 e #859.

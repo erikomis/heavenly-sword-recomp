@@ -2,77 +2,214 @@
 
 🌐 **English** · [Português (BR)](ROADMAP.pt-BR.md)
 
-## Done
+Status of the native Heavenly Sword (`BCUS98132`, disc v01.00) port to
+macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 
-- [x] Boot through the CRT (six TOCs: every TOC-switch stub is a function).
-- [x] The WWS Job Manager's policy module lifted and running.
-- [x] The time base read through `mfspr` (logos, every timed transition).
-- [x] FMOD Ex's SPU mixer: lifted plainly, `receive_event` served; sound.
-- [x] Game data install to the HDD and the system cache.
+## Status at a glance (2026-11-30)
+
+- **Runs:** boot, logos, the game data install, the title screen, the main
+  menu and its attract video, the whole prologue (opening cinematic, first
+  battle, the ch0 level load, purgatory), back to the menu with CHAPTER
+  SELECT unlocked, and chapter 1's fort battle. Sound throughout. Screenshots
+  in the [README](README.md).
+- **Speed:** 59.73–59.78 fps mean over 210 s in clean courtyard probes, no
+  frame over 33 ms (menus and FMV at the game's 30). Sustained 60 in the
+  heaviest fight is still to confirm ([protocol](docs/performance.md)).
+- **The one known blocker:** a rare mid-battle freeze, about 1 run in 40 on
+  the current build (below).
+- **App:** the launcher (from the Afro Samurai port) and a RecompLauncher
+  entry landed on 2026-11-30; no packaged release yet.
+- **Not yet:** chapter 1 played through, the rest of the story, a full
+  controller session, Windows and Linux.
+
+---
+
+## What is missing to be 100% playable
+
+### Blockers
+
+- [ ] **The mid-battle freeze.** The frame stops while the sound goes on.
+      What is proven so far:
+  - The main PPU thread sleeps in the job manager's lightweight semaphore
+    (`func_00E24108` → `func_00B6FD7C` → `sys_event_queue_receive`), the
+    "PPU idle" semaphore at `[jobmgr+0x4C]`, on queue 5 or 6. It is posted by
+    the PPU job manager after it lowers its waiting count, and from the SPU
+    side by the job modules' semaphore post (`spu_0000` `0x1C298`, which
+    sends its wake-up through `0x24A50`).
+  - At the freeze every Havok SPU task is idle: four wait on the empty work
+    semaphore (`[jobmgr+0x54]`, queue 7, posted only by the main thread),
+    the others in their slot-bitmap loops. All the work was taken, yet the
+    main thread still waits for something: a completion or its wake-up was
+    lost.
+  - Ruled out: a lost update between the PPU's `stwcx` and the SPU's
+    `PUTLLC` (the reservation bitmap never clears, `PUTLLC` compares the whole
+    line under the lock-line lock); the task pool on its own (an older run
+    without the pool froze too); a stale word in the SPU's inbound mailbox
+    making `0x24A50` skip the send (an `[HSDBG send-skip]` trace never fired
+    in 10 runs, and every task starts with a fresh context).
+  - Rate: 1 freeze in the first 13 runs on the current source, then 0 in 35
+    runs with the full event-queue trace on (`PS3_EVTQ_RING=all`). Either the
+    trace (a timestamp and atomics on every push and receive) closes the
+    race window, or the freeze is rarer than it looked.
+  - Next: hunt with the trace off (or a counters-only variant that costs no
+    clock read) to see whether the freeze comes back, then read at the
+    freeze whether the SPU's wake-up for that semaphore was ever sent.
+- [ ] **Play chapter 1 through** and validate its checkpoints, transitions
+      and audio restarts beyond the fort battle probes.
+- [ ] **The rest of the story:** check each later chapter for new SPU
+      modules or indirect entries that fall back to the interpreter, and lift
+      them as they appear.
+
+### Stability
+
+- [ ] Brief hitches reported in manual fort combat. Run the same scene alone,
+      without frame dumps, and inspect the worst present intervals with
+      `tools/frametimes.py --worst 10 --stall-ms 50`; the original report
+      overlapped an automated probe and used GPU readback, so it cannot
+      isolate the cause.
+- [ ] Correct the automated chapter-navigation script and confirm gameplay
+      visually before measuring: in the old `ch1fps` probe the dumps showed
+      the CHAPTER SELECT menu, so its rate is not a chapter 1 baseline.
+
+### Graphics
+
+- [ ] Check the toolkit's picture features on this game in a window:
+      internal resolution, MetalFX upscaling, FXAA and SMAA, sharpening,
+      anisotropic filtering, the colour filters and frame generation.
+- [ ] Compare a few scenes against a reference capture (RPCS3 or the
+      console) for missing effects.
+
+### Saves
+
+- [x] The game writes and loads its autosave (`BCUS98132-GAMEAUTOSAVE`),
+      which the probes use to start from the same point.
+- [ ] Check save and load at every chapter's checkpoints.
+
+### Controls
+
+- [x] Keyboard and mouse: a melee layout (WASD, mouse camera, J/I/K/L for
+      the face buttons, Q/E for the stances), remappable.
+- [ ] A full session with a controller (DualSense, DualShock 4, Xbox):
+      buttons, rumble, the stances, the Sixaxis moments.
+
+### Rebuild
+
+- [x] One command from the disc (`tools/install.sh`), resumable after a
+      failure; the steps one by one with `tools/rebuild.sh`.
+- [ ] A clean rebuild on a second Mac, from a fresh clone, to prove the
+      pipeline does not lean on this machine's state.
+
+## After it is playable (improvements)
+
+### Graphics and resolution
+
+- [ ] Ultrawide (21:9 / 32:9): the toolkit's `PS3_ASPECT` from the inFAMOUS 2
+      port is not in this toolkit patch yet.
+- [ ] Button prompts that follow the controller (Xbox, keyboard), as the
+      Afro Samurai and inFAMOUS 2 ports do; needs this game's prompt
+      textures found.
+- [ ] HDR (EDR) and temporal upscaling: not started; the temporal ones need
+      motion vectors.
+
+### App to install and play (launcher)
+
+- [x] The desktop app, from the Afro Samurai port's launcher: install from
+      the disc, rebuild, play, graphics / performance / game / controls
+      settings, saves manager, debug mode and log viewer, the disc's icon,
+      Play shortcut, Add to Steam (2026-11-30).
+- [x] RecompLauncher: `recomplauncher.json`, the headless `--prepare` /
+      `--play`, a zip for the listing (2026-11-30).
+- [ ] A first packaged release (`.dmg` and the RecompLauncher zip), whole
+      bundle signed ad hoc and checked with `codesign --verify --deep
+      --strict`, no home paths in any asset.
+- [ ] Self-update, as the inFAMOUS 2 app does, once there are releases.
+- [ ] A windowed test of every page of the app on this game.
+
+### Performance
+
+- [ ] Sustained 60 rendered fps in the heaviest courtyard fight; the clean
+      paired runs reached 59.73–59.78 mean with four to five intervals
+      ≥25 ms and none ≥33 ms over 210 s.
+- [ ] The main thread's busy-waits on the WWS lane counters
+      (`func_00CAE0E8` / `func_00CADCC8`, about 10% of its time): wake the
+      job lanes sooner instead of spinning.
+- [ ] Native byte permutation and the NEON VMX/SPU helpers, measured with
+      the [same-save protocol](docs/performance.md).
+
+### Other platforms
+
+- [ ] Windows and Linux: the toolkit builds there; the port, the build
+      scripts and the app need the work the other ports did.
+
+### Out of scope for now
+
+- Other regions and versions of the disc (only `BCUS98132` v01.00 is
+  supported; the EBOOT and its SPU modules would differ).
+
+## Done and finished
+
+### Boot and pipeline
+
+- [x] Port layout, runner and tools from the Afro Samurai port; the toolkit
+      at upstream v0.20.0 with its patch carried over.
+- [x] Boot through the C runtime: every TOC-switch stub is a function (six
+      TOCs, 4,888 stubs).
+- [x] The time base read through `mfspr` TBL/TBU (logos, every timed
+      transition).
+- [x] English unless `PS3_LANG` says otherwise.
+
+### From the menu to gameplay
+
+- [x] Game data install to the HDD (1.6 GB) and the system cache.
 - [x] Title screen, **main menu**, the menu's attract video, the prologue's
       opening cinematic and first battle.
-- [x] The console's user-memory size. `sys_memory_get_user_memory_size`
-      answered fixed 256/192 MB constants, the title read a 64 MB "ELF
-      usage" out of the total-avail gap and sized its heap at 137 MB instead
-      of the console's 180 MB; the ch0 load exhausted it and the screen
-      went black. `PS3_MEM_TRUTH` reports the real numbers and the game
-      takes its full heap.
-- [x] FMOD's audio restart. `sys_spu_thread_group_terminate` left the
-      lifted mixer blocked in its `stop 0x110` receive; the group then
-      refused to destroy and FMOD rebuilt over a half torn-down mixer,
-      walking a DSP connection with a NULL input. Terminate now stops the
-      threads, and the groups terminate and destroy cleanly — and the
-      mixer's exit no longer trips the lifted-call depth guard.
-- [x] The prologue plays through: the ch0 level load, its battle, then
-      purgatory and the menu with CHAPTER SELECT unlocked. A keyboard and
-      mouse layout for a melee game.
-- [x] Enter chapter 1 and run its fort battle in probes.
-- [x] Lift the twelve WWS job modules embedded in the EBOOT and Havok's
-      indirect virtual-method entries, removing the interpreter bottleneck
-      observed in the chapter 1 probes.
-- [x] Let the PPU run one frame ahead (`GCM_WAITFLIP_PPU=2`) and cache each
-      SPU thread's MFC engine (`SPU_MFC_LOOKUP_CACHE=1`). Commit `cc79708`
-      reports 38–45 fps at the start of the chapter 1 fight and 29–35 in
-      its heaviest stretch; those figures still need a fresh captured trace.
+- [x] The console's user-memory size: `PS3_MEM_TRUTH` reports the real
+      numbers, the game takes its full 180 MB heap and the ch0 load no
+      longer blacks out.
+- [x] The prologue plays through: the ch0 level load, its battle,
+      purgatory, and the menu with CHAPTER SELECT unlocked.
+- [x] Chapter 1 entered, its fort battle running in probes.
 
-## Now
+### Sound
 
-- [ ] Investigate brief hitches reported during manual fort combat. Run the
-      same scene alone, without frame dumps, and inspect the worst present
-      intervals with `tools/frametimes.py --worst 10 --stall-ms 50`. The
-      original manual run overlapped an automated probe and used GPU readback;
-      it cannot isolate the cause. The launcher now excludes simultaneous
-      sessions, and quiet mode suppresses the frequent SPU task messages.
-- [ ] Correct the automated chapter-navigation script and visually confirm
-      gameplay before measuring it. In the local `ch1fps` probe, the 300 s
-      and final frame dumps show the CHAPTER SELECT menu; its 59.28 guest
-      flip requests/s over 300–1500 s do not validate chapter 1 combat.
-- [ ] Play chapter 1 through and validate its checkpoints, transitions and
-      audio restarts beyond the fort battle probes.
-- [ ] Capture a repeatable chapter 1 performance baseline with the current
-      defaults: record the build, input script and scene, then compare frame
-      times with `tools/frametimes.py`, including p95/p99.
-- [ ] Check later chapters for new SPU modules or indirect entries that
-      fall back to the interpreter, and lift them as observed.
-- [ ] A pad session: the keyboard layout is in; play a chapter with a
-      controller.
+- [x] FMOD Ex's SPU mixer lifted plainly, `sys_spu_thread_receive_event`
+      served for lifted threads: sound.
+- [x] FMOD's audio restart: `sys_spu_thread_group_terminate` stops the lifted
+      threads, the groups terminate and destroy cleanly.
 
-- [ ] Diagnose the mid-battle freeze that invalidates chapter 1 runs. Three
-      probes on three different binaries froze with the same signature: the
-      WWS job module `spu_0000` spinning on an all-zero queue line
-      (`ea=0x1BC02F80`, `0x1038ED80`), the SPURS policy module halted by its
-      repeat watchdog, presents stopped — whatever PPU thread feeds the job
-      system stopped first. It predates the QoS, FIFO-poll and stage-reuse
-      changes (roughly three probes in fifteen), and it is the disturbance
-      that disqualified the A1/B1 controls. See
-      [the freeze table](docs/performance.md).
-- [ ] Verify sustained 60 rendered FPS in the heavy courtyard; the clean
-      paired runs reached 59.73–59.78 mean FPS with four to five intervals
-      >=25 ms and none >=33 ms over 210 s. Measure native byte permutation
-      with the [same-save protocol](docs/performance.md).
+### Performance
 
-## Later
+- [x] The WWS Job Manager's policy module lifted (raw SPU bytes in the
+      EBOOT), then its twelve job modules and Havok's virtual-method
+      entries: nothing in chapter 1 runs in the SPU interpreter (5 → 15–18 →
+      41–48 fps).
+- [x] The PPU runs one frame ahead (`GCM_WAITFLIP_PPU=2`); SPU threads cache
+      their MFC engine (`SPU_MFC_LOOKUP_CACHE=1`).
+- [x] Present on its own thread; native SPU float mode; the SPURS ready count
+      without the instance lock; worker QoS and a 100 µs FIFO poll: chapter 1
+      at 59.7–59.8 fps mean in clean probes.
 
-- [ ] The launcher (from the Afro Samurai port).
-- [ ] What the toolkit patch already carries: in-game menu and HUD,
-      DualSense, frame generation, supersampling, picture filters.
+### Controls
+
+- [x] A keyboard and mouse layout for a melee game (`port/input.toml`).
+
+### Tools and infrastructure
+
+- [x] `tools/build.sh`: one build at a time, stops on low memory or disk.
+- [x] `tools/probe.sh`: headless runs with a run lock shared with manual
+      play, metadata beside every log (binary hash, revisions, settings),
+      pad scripts, frame dumps and snapshots.
+- [x] `tools/fliprate.py` and `tools/frametimes.py` for honest fps numbers;
+      [the chapter 1 measurement protocol](docs/performance.md).
+- [x] `PS3_EVTQ_RING`: a per-queue ring of the last event pushes, receives
+      and SPU sends, dumped when a receive blocks for more than 4 s (the
+      freeze hunt).
+- [x] [`AGENTS.md`](AGENTS.md): the operating manual for anyone (or any
+      agent) working here.
+
+## Giving back
+
+The toolkit changes live in one patch
+([`patches/ps3recomp-d81c393e-hs.patch`](patches/)); the ones that help every
+port go upstream to [ps3recomp](https://github.com/sp00nznet/ps3recomp) as
+pull requests. Open now: #854 and #859.

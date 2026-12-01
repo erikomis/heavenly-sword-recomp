@@ -1,5 +1,7 @@
 # Heavenly Sword — static recompilation for PC (macOS)
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 🌐 **English** · [Português (BR)](README.pt-BR.md)
 
 A native port of **Heavenly Sword** (PS3, disc `BCUS98132`, v01.00) to
@@ -7,26 +9,35 @@ A native port of **Heavenly Sword** (PS3, disc `BCUS98132`, v01.00) to
 code is translated to C/C++ and compiled into a native executable, with
 graphics on Metal. It is not an emulator.
 
-Built on [ps3recomp](https://github.com/sp00nznet/ps3recomp) v0.20.0, with
-the layout, tools and toolkit patch of the author's
-[Afro Samurai port](https://github.com/erikomis/afro-samurai-recomp).
+**It boots, plays the prologue through and runs chapter 1's fort battle**,
+at 59.7–59.8 fps mean in clean courtyard probes on Apple silicon (menus and
+videos stay at the game's 30). There is no release yet: the
+[app](#the-app) or [a terminal](#building-from-source) rebuilds the game from
+your own disc.
 
 | | |
 | --- | --- |
 | [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Main menu: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>The main menu | [<img src="docs/screenshots/02-attract-video.png" width="420" alt="The menu's attract video">](docs/screenshots/02-attract-video.png)<br>The menu's attract video (Bink) |
-| [<img src="docs/screenshots/04-prologue-army.png" width="420" alt="Bohan's army charging in the prologue cinematic">](docs/screenshots/04-prologue-army.png)<br>The prologue's opening, in real time | [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko on the battlefield of the prologue">](docs/screenshots/03-prologue-battle.png)<br>Nariko in the first battle |
+| [<img src="docs/screenshots/04-prologue-army.png" width="420" alt="The army charging in the prologue cinematic">](docs/screenshots/04-prologue-army.png)<br>The prologue's opening, in real time | [<img src="docs/screenshots/03-prologue-battle.png" width="420" alt="Nariko on the battlefield of the prologue">](docs/screenshots/03-prologue-battle.png)<br>Nariko in the first battle |
 | [<img src="docs/screenshots/05-past-the-load.png" width="420" alt="The game running on into the prologue's chapter">](docs/screenshots/05-past-the-load.png)<br>Past the level load that used to black out | [<img src="docs/screenshots/06-chapter-select.png" width="420" alt="The menu the prologue returns to">](docs/screenshots/06-chapter-select.png)<br>The menu it returns to, CHAPTER SELECT unlocked |
 | [<img src="docs/screenshots/07-fort-battle.png" width="420" alt="Chapter 1's fort battle">](docs/screenshots/07-fort-battle.png)<br>Chapter 1: the fort battle | |
 
+<sub>Frames from the port itself running on an Apple-silicon Mac, built from
+the player's own disc, at the game's 1280×720. Heavenly Sword © Sony
+Interactive Entertainment, developed by Ninja Theory; shown only to document
+the port.</sub>
+
+Built on [ps3recomp](https://github.com/sp00nznet/ps3recomp) v0.20.0, with
+the layout, tools, launcher and toolkit patch of the author's
+[Afro Samurai port](https://github.com/erikomis/afro-samurai-recomp). See
+[CREDITS.md](CREDITS.md).
+
 > [!WARNING]
-> **Early work in progress.** The game boots to its main menu, installs its
-> data, and plays the prologue through — its opening cinematic, the first
-> battle, the level load behind it and purgatory, with sound — then returns
-> to the menu with CHAPTER SELECT unlocked, and chapter 1's fort battle runs
-> in probes at 29-45 fps. The full chapter, and the rest of the game, have
-> not been played through yet (see the roadmap). There are no releases: you
-> build it yourself from your own disc.
-> Apple-silicon macOS only. What is missing is in [ROADMAP.md](ROADMAP.md).
+> **Early alpha, not played from start to finish.** The game runs from boot
+> through the prologue and into chapter 1's fort battle, only on Apple
+> silicon macOS. A rare freeze in the middle of a battle can still stop a
+> session (see [Known problems](#known-problems)). The rest of the game has
+> not been played yet. What is missing is in [ROADMAP.md](ROADMAP.md).
 
 > **This repository contains no game data, no firmware, no Sony keys and
 > nothing translated from them.** Everyone generates all of that locally from
@@ -35,19 +46,197 @@ the layout, tools and toolkit patch of the author's
 
 ## Status
 
-As of 2026-11-25: boot → logos → the autosave notice → the game data
-install to the HDD (1.6 GB) and its cache → the title screen → **the main
-menu** → Start New Game → the prologue: its real-time opening cinematic and
-Nariko's first battle render, FMOD's SPU mixer plays sound → **the ch0 level
-load and its battle, then purgatory and the menu with CHAPTER SELECT
-unlocked → chapter 1 and its fort battle** (logos at 60, menus and FMV
-at 30). Playing the chapter through, and the rest of the game, is the
-frontier (see the roadmap).
+| | |
+| --- | --- |
+| Boot through the C runtime (six TOCs), WWS Job Manager, Havok and FMOD on the SPUs | ✅ |
+| Logos, the autosave notice, the game data install to the HDD (1.6 GB) and its cache | ✅ |
+| Title screen, main menu, the menu's attract video (Bink) | ✅ |
+| Prologue: real-time opening cinematic, first battle, the ch0 level load, purgatory | ✅ |
+| Back to the menu with CHAPTER SELECT unlocked, chapter 1 and its fort battle | ✅ in probes |
+| Sound (FMOD Ex's SPU mixer), audio restarts between levels | ✅ |
+| Performance | ✅ 59.73–59.78 fps mean over 210 s in clean courtyard probes, no frame over 33 ms; sustained 60 in the heaviest fight is still to confirm ([protocol](docs/performance.md)) |
+| Mid-battle freeze | ⚠️ about 1 run in 40 on the current build; being hunted ([ROADMAP](ROADMAP.md)) |
+| Keyboard and mouse (a melee layout, mouse camera, remappable) | ✅ |
+| Controller (DualSense, DualShock 4 and Xbox through SDL), rumble | 🧪 in the toolkit, a full pad session is still to do |
+| In-game menu (F1 / Cmd+, / L3+R3): picture, audio, controls, performance HUD | 🧪 in the toolkit, not yet checked on this game |
+| Internal resolution, MetalFX upscaling, FXAA / SMAA, sharpening, frame generation | 🧪 in the toolkit, not yet checked on this game |
+| The app: install, rebuild, play, settings, controls, saves, debug mode | 🧪 new (2026-11-30), from the Afro Samurai launcher |
+| RecompLauncher (`recomplauncher.json`, headless install and play) | 🧪 new, not listed yet |
+| Whole game | ❓ chapter 1 has not been played through yet |
+| Linux and Windows | ⏳ planned |
 
-Clean courtyard probes reached **59.73–59.78 mean rendered FPS** over
-210 seconds, with no interval over 33 ms. Sustained 60 FPS remains unverified,
-and a mid-battle freeze can still invalidate a run. See
-[the measurement protocol and limitations](docs/performance.md).
+Details and next steps in [ROADMAP.md](ROADMAP.md).
+
+## Download and play
+
+You need an Apple-silicon Mac and your own **Heavenly Sword disc** (the US
+release `BCUS98132`), as a disc image (`.iso`) or a folder holding `PS3_GAME`.
+
+There is no packaged release yet. Until there is:
+
+1. Build the app once from this repository: `tools/rebuild.sh launcher`
+   (Node 20+ and Rust) puts `Heavenly Sword Launcher.app` in
+   `build/launcher/`. It is not notarized: the first time, right-click >
+   Open.
+2. **Home > Install the game**: pick your disc image. The app lists what your
+   Mac still needs (Xcode Command Line Tools, a few Homebrew packages), then
+   decrypts, translates and compiles the game from your disc: 30 to 60
+   minutes and about 6 GB the first time. No keys ship with it: the SELF key
+   is read from RPCS3's public source on your Mac, only to decrypt your disc.
+3. **Play**.
+
+From [RecompLauncher](https://recomplauncher.com) the same steps run without
+the app's window once the game is listed there
+([`recomplauncher.json`](recomplauncher.json)).
+
+## The app
+
+[`launcher/`](launcher/README.md) is a desktop app (Tauri) that does all of
+this without a terminal: Home (your disc's own art, PLAY, quick settings,
+last save, status), Graphics, Performance, Game, Controls and Advanced. It is
+the Afro Samurai port's launcher adapted to this game.
+
+- **Install / rebuild** with a progress bar: checks and installs the tools,
+  mounts your disc image read-only, decrypts, lifts and compiles; continues
+  where it stopped after a quit or a failure.
+- **Graphics:** windowed, fullscreen or borderless, screen, vsync, internal
+  resolution (720p to 4K), **MetalFX** upscaling, **FXAA or SMAA**,
+  anisotropic filtering, sharpening, gamma, vibrance, contrast, vignette,
+  grain and colour presets, an fps counter, frame generation, and
+  ready-made profiles (Performance / Balanced / Quality).
+- **Controls:** remap keyboard, mouse and controller, mouse camera, rumble,
+  the DualSense's adaptive triggers, light bar and gyro; **audio** volume,
+  mute and output device; the game's language.
+- **Saves:** list, back up, restore, import/export with RPCS3, `.zip`.
+- **Debug mode** (Advanced > Debug mode): play normally while the game logs
+  what goes wrong, capture a frame when something looks wrong, then pack the
+  session into a `.zip` for an issue. Plus a **game log viewer** that follows
+  the log live.
+- **Your disc's icon** in the Dock for the app and the game (read from your
+  disc, never shipped).
+- **Play shortcut** (Home > Status): a "Play Heavenly Sword" icon on the
+  Desktop that opens the app and starts the game at once with your settings.
+- **Add to Steam** (Home > Status, optional): Heavenly Sword as a non-Steam
+  game with cover art made from your disc, to start from Big Picture with
+  the controller.
+
+The settings the game does not read in a given build are labelled or hidden:
+the app looks for each feature's switch in the game's executable before it
+offers it.
+
+**In the game,** F1 (fn+F1), Insert or Cmd+, (L3+R3 on a controller) opens
+the **in-game menu**: picture (gamma, sharpening, FXAA/SMAA, vibrance,
+contrast, MetalFX, vsync, display mode, internal resolution), audio volume,
+controls (live remapping), a performance HUD (fps, frame time, CPU/GPU) and
+**Quit game**.
+
+## Known problems
+
+- **A rare freeze in the middle of a battle.** The main thread falls asleep
+  in the job manager's semaphore and nothing wakes it: the frame stops while
+  the sound goes on. Seen in about 1 run in 40 on the current build, always
+  in chapter 1. The evidence and what has been ruled out are in
+  [ROADMAP.md](ROADMAP.md) and [docs/performance.md](docs/performance.md).
+- **Brief hitches** reported in manual fort combat, not yet isolated from
+  the automated probe that ran at the same time.
+- The first time the game shows a new effect its shaders are translated,
+  which stalls a frame; the shader cache makes each one a one-time cost.
+- Windows and Linux are not supported yet.
+
+## Work in progress
+
+What is being worked on now (details in [ROADMAP.md](ROADMAP.md)):
+
+- **The mid-battle freeze:** catching it with the event-queue trace
+  (`PS3_EVTQ_RING`) to tell whether the SPU's "job done" wake-up is sent and
+  lost or never sent.
+- **Chapter 1 through, then the rest of the story:** checkpoints,
+  transitions, audio restarts; new SPU modules lifted as they appear.
+- **Sustained 60 fps** in the heaviest courtyard fight, measured with the
+  same-save protocol.
+- **The app:** a first packaged release and the RecompLauncher listing.
+- **Windows and Linux:** planned.
+
+## Building from source
+
+The app does all of this for you; by hand, from a terminal:
+
+### What you need
+
+- An Apple-silicon Mac (tested on an M4 Pro, macOS 27).
+- Your own Heavenly Sword disc image (`BCUS98132`).
+- Xcode Command Line Tools and Homebrew:
+
+```sh
+brew install cmake ninja sdl2 glslang spirv-cross spirv-tools ffmpeg python@3.12
+```
+
+### Building
+
+```sh
+git clone https://github.com/erikomis/heavenly-sword-recomp.git
+cd heavenly-sword-recomp
+ln -s "/path/to/folder/with/the/iso" game_iso
+tools/install.sh               # setup + stage, decrypt, analyse, lift, spu, build
+```
+
+`tools/install.sh` runs `tools/setup.sh` (the toolkit checkout at
+`../ps3recomp-hs` with this repository's patch, the Python venv, the SELF
+key) and then `tools/rebuild.sh`'s steps; run it again after a failure and it
+continues where it stopped. `tools/rebuild.sh [step ...]` runs single steps
+(`stage decrypt analyse lift spu build`, and `launcher` for the app).
+
+The lift is about 32 chunks of ~20 MB of C++; `tools/build.sh` compiles them
+two or three at a time and stops if memory or disk runs low (uncontrolled
+parallel builds of these chunks have brought the machine down).
+
+## Playing from the terminal
+
+```sh
+tools/run.sh                   # play
+tools/probe.sh <label> <secs>  # a headless test run (see AGENTS.md)
+```
+
+`tools/run.sh` mounts the disc image read-only, assembles the game's file
+tree and holds a lock so a second game or probe cannot start beside it.
+
+A controller works out of the box: its buttons map by position. The keyboard
+and mouse layout is made for a melee game:
+
+| Key | PS3 |
+| --- | --- |
+| W A S D | left stick (move, menus) |
+| Arrow keys or mouse | right stick (camera) |
+| J / I / K / L | □ / △ / ✕ / ○ (the pad's own diamond) |
+| Space | ✕ |
+| Q / E | L1 / R1 (range and power stances) |
+| Z / C | L2 / R2 |
+| F / R | L3 / R3 |
+| 1 2 3 4 | D-pad up, down, left, right |
+| Return / Tab | START / SELECT |
+| Left / right mouse button | □ / △ |
+
+A click in the game captures the mouse; Esc releases it. Every binding can
+be changed in the app's **Controls** page, in the in-game menu, or by hand in
+[`port/input.toml`](port/input.toml) (the format is the toolkit's: keyboard,
+mouse buttons, mouse and controller sections).
+
+| Shortcut | What it does |
+| --- | --- |
+| Cmd+F or Option+Return | fullscreen on/off |
+| Esc / Cmd | release the mouse |
+| F1 (fn+F1), Insert or Cmd+, ; L3+R3 on a controller | the in-game menu |
+| Cmd+Q | quit the game |
+
+Environment switches this title wants on are set by default in
+`port/main.cpp` (`hs_defaults()`: the console's real user-memory size, the
+PPU running one frame ahead, English unless `PS3_LANG` says otherwise...).
+The picture and input switches (`PS3_RES_SCALE`, `PS3_UPSCALE=metalfx`,
+`PS3_AA=fxaa|smaa`, `PS3_SHARPEN`, `PS3_ANISO`, `PS3_WINDOW_MODE`,
+`PS3_VSYNC`, `PS3_FRAMEGEN`, `PS3RECOMP_METAL_FPS`...) are the ones the app
+sets.
+
+## Fixes made here
 
 Things this title needed that no earlier port did:
 
@@ -55,48 +244,55 @@ Things this title needed that no earlier port did:
   that switch between them. One stub, outside every function descriptor,
   carries the call from `.init` into the static constructors; lifted without
   it, `r2` came back as another module's TOC and the C runtime read its
-  globals from the null page. `tools/augment_functions.py` now makes every
+  globals from the null page. `tools/augment_functions.py` makes every
   TOC-switch stub a function before lifting.
 - **The WWS Job Manager.** Its SPURS policy module is raw SPU bytes in the
   EBOOT, not an ELF. `tools/lift_pm.py` cuts it out, checks its fingerprint
-  and lifts it (from the Resistance 3 port).
-
+  and lifts it (from the Resistance 3 port); the twelve job modules it
+  streams in and Havok's virtual-method entries are lifted too, so nothing
+  in chapter 1 runs in the SPU interpreter.
 - **The time base read through `mfspr`.** The 2007 compiler reads the time
-  base as `mfspr rX, 268` rather than `mftb`; the lifter dropped it as an
-  unsupported SPR, the game's clock never advanced, and the first logo's fade
-  stayed at 0 for ever. Fixed in the toolkit's lifter.
+  base as `mfspr rX, 268` rather than `mftb`; the lifter dropped it, the
+  game's clock never advanced, and the first logo's fade stayed at 0 for
+  ever. Fixed in the toolkit's lifter.
 - **`sys_spu_thread_receive_event`.** FMOD Ex runs its mixer on a raw SPU
   thread that waits for work with `stop 0x110`; the toolkit did not serve it
   for lifted threads, and the title screen hung behind FMOD's mutex.
 - **The console's user-memory size.** `sys_memory_get_user_memory_size`
-  answered fixed 256/192 MB constants, so the title read a 64 MB "ELF
-  usage" out of the total-avail gap and sized its heap at 137 MB; the
-  console's numbers give 20.7 MB and a 180 MB heap. The ch0 load exhausted
-  the heap it was short, a 40 KB allocation returned NULL and the screen
-  went black after the prologue's battle. `PS3_MEM_TRUTH` reports the real
-  numbers — total less containers, available less the ELF's PT_LOAD
-  footprint — and the game takes its full heap.
-- **FMOD's audio restart.** The second FMOD restart deadlocked: group
-  terminate left the lifted mixer blocked in its `stop 0x110` receive, the
-  group then refused to destroy, and FMOD rebuilt over a half torn-down
-  mixer and walked a DSP connection with a NULL input. `sys_spu_thread_group_terminate`
-  now stops the lifted threads.
+  answered fixed 256/192 MB constants, so the title sized its heap at
+  137 MB instead of 180 MB; the ch0 load ran out of it and the screen went
+  black after the prologue's battle. `PS3_MEM_TRUTH` reports the real
+  numbers.
+- **FMOD's audio restart.** Group terminate left the lifted mixer blocked in
+  its receive, the group then refused to destroy, and FMOD rebuilt over a
+  half torn-down mixer. `sys_spu_thread_group_terminate` now stops the
+  lifted threads.
+- **Chapter 1 at 60.** The PPU runs a frame ahead, the present has its own
+  thread, the SPUs run in their native float mode, and the SPURS ready count
+  and the FIFO poll no longer take the hot locks: chapter 1 went from 5 fps
+  to 59.7–59.8 in clean probes.
 
-## Building
+The toolkit changes are carried as one patch,
+[`patches/ps3recomp-d81c393e-hs.patch`](patches/), applied on top of
+ps3recomp v0.20.0 by `tools/setup_toolkit.sh`.
 
-You need your own Heavenly Sword disc image (BCUS98132) and an Apple-silicon
-Mac with Xcode's command line tools, CMake, Ninja and Python 3.12.
+## Layout
 
-```sh
-tools/setup.sh                 # toolkit checkout, Python venv, SELF keys
-ln -s "/path/to/folder/with/the/iso" game_iso
-tools/rebuild.sh               # stage, decrypt, analyse, lift, spu, build
-tools/run.sh                   # play (or tools/probe.sh <label> <secs> headless)
-```
+| Folder | What it is |
+| ------ | ---------- |
+| `port/` | The port: `main.cpp` (this title's defaults), `stubs.cpp`, `CMakeLists.txt`, the default `input.toml`. |
+| [`launcher/`](launcher/README.md) | The desktop app (Tauri): install, rebuild, play, settings, saves. |
+| `tools/` | Setup, install, rebuild, run, probe and the measurement scripts. |
+| `patches/` | The toolkit patch (ps3recomp v0.20.0 + this port's changes). |
+| `docs/` | [The performance protocol](docs/performance.md), the disc manifest, the screenshots above. |
+| `recomplauncher.json` | The game's entry for [RecompLauncher](https://recomplauncher.com). |
+| [`AGENTS.md`](AGENTS.md) | How to build, probe and debug here without breaking what works. |
 
-The lift is 32 chunks of about 20 MB of C++; `tools/build.sh` compiles them
-two or three at a time and stops if memory runs low.
+`analysis/`, `recompiled/`, `port/spu/`, `game/` and `cache/` are generated
+from your disc and never committed.
 
-## Credits
+## License
 
-See [CREDITS.md](CREDITS.md).
+Code in this repository: MIT ([LICENSE](LICENSE)). The toolkit is MIT by its
+authors. Heavenly Sword © Sony Interactive Entertainment, developed by Ninja
+Theory; this project is not affiliated with Sony or Ninja Theory.
