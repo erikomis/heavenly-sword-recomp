@@ -11,8 +11,8 @@ em Metal. Não é um emulador.
 
 **Ele inicia, joga o prólogo inteiro e roda a batalha do forte do capítulo
 1**, a 59,7–59,8 fps de média em probes limpas do pátio num Apple silicon (os
-menus e os vídeos ficam nos 30 do próprio jogo). O [app](#o-app) (primeira
-release: v0.1.0) ou [um terminal](#compilando-a-partir-do-código) recompila o
+menus e os vídeos ficam nos 30 do próprio jogo). O [app](#o-app) (última
+release: v0.1.1) ou [um terminal](#compilando-a-partir-do-código) recompila o
 jogo a partir do seu próprio disco.
 
 | | |
@@ -73,8 +73,8 @@ Você precisa de um Mac com Apple silicon e do seu próprio **disco de Heavenly
 Sword** (a versão americana `BCUS98132`), como imagem de disco (`.iso`) ou
 uma pasta que tenha `PS3_GAME`.
 
-1. Baixe o `heavenly-sword-recomp_0.1.0_aarch64.dmg` da
-   [release v0.1.0](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.0)
+1. Baixe o `heavenly-sword-recomp_0.1.1_aarch64.dmg` da
+   [release v0.1.1](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.1)
    (a [página de releases](https://github.com/erikomis/heavenly-sword-recomp/releases)
    mostra se há uma mais nova) e arraste o app para Aplicativos. Ele é
    assinado ad hoc, mas não é notarizado: na primeira vez o macOS diz que
@@ -163,8 +163,9 @@ O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md))
   aparecem.
 - **60 fps sustentados** na luta mais pesada do pátio, medidos com o
   protocolo do mesmo save.
-- **O app:** a listagem no RecompLauncher, a atualização automática e um teste
-  em janela de todas as páginas com este jogo.
+- **O app:** a listagem no RecompLauncher e um teste em janela de todas as
+  páginas com este jogo. A partir da v0.1.1 ele se atualiza sozinho
+  (Atualizações > Baixar e instalar).
 - **Windows e Linux:** planejados.
 
 ## Compilando a partir do código

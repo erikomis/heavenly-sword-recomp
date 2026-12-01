@@ -136,8 +136,11 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       (2026-12-01).
 - [ ] Notarização (precisa de um Developer ID), para a primeira abertura não
       perguntar nada.
-- [ ] Atualização automática, como no app do inFAMOUS 2, quando houver
-      releases.
+- [x] Atualização automática, como no app do inFAMOUS 2 (v0.1.1,
+      2026-12-01): cada release traz um `.app.tar.gz` assinado com a chave
+      minisign do projeto e o `latest.json`; o app confere a assinatura e a
+      versão antes de se trocar no lugar. A primeira atualização instalada
+      assim é a que vier depois da v0.1.1.
 - [ ] Um teste em janela de todas as páginas do app com este jogo.
 
 ### Desempenho

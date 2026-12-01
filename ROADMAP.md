@@ -125,7 +125,11 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       a download would: macOS asks once to allow an unnotarized app, it does
       not call it damaged (2026-12-01).
 - [ ] Notarization (needs a Developer ID), so the first open asks nothing.
-- [ ] Self-update, as the inFAMOUS 2 app does, once there are releases.
+- [x] Self-update, as the inFAMOUS 2 app does (v0.1.1, 2026-12-01): each
+      release carries a `.app.tar.gz` signed with the project's minisign key
+      and `latest.json`; the app checks the signature and its version before
+      it swaps itself in place. The first update to install this way is the
+      one after v0.1.1.
 - [ ] A windowed test of every page of the app on this game.
 
 ### Performance
