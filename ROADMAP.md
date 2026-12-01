@@ -18,7 +18,7 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 - **The one known blocker:** a rare mid-battle freeze, about 1 run in 40 on
   the current build (below).
 - **App:** the launcher (from the Afro Samurai port) and a RecompLauncher
-  entry landed on 2026-11-30; no packaged release yet.
+  entry landed on 2026-11-30; the first release, v0.1.0, on 2026-12-01.
 - **Not yet:** chapter 1 played through, the rest of the story, a full
   controller session, Windows and Linux.
 
@@ -119,9 +119,12 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       Play shortcut, Add to Steam (2026-11-30).
 - [x] RecompLauncher: `recomplauncher.json`, the headless `--prepare` /
       `--play`, a zip for the listing (2026-11-30).
-- [ ] A first packaged release (`.dmg` and the RecompLauncher zip), whole
-      bundle signed ad hoc and checked with `codesign --verify --deep
-      --strict`, no home paths in any asset.
+- [x] The first release, v0.1.0 (`.dmg` and the RecompLauncher zip): the
+      whole bundle signed ad hoc and checked with `codesign --verify --deep
+      --strict`, no home paths in any file, and a quarantined copy opened as
+      a download would: macOS asks once to allow an unnotarized app, it does
+      not call it damaged (2026-12-01).
+- [ ] Notarization (needs a Developer ID), so the first open asks nothing.
 - [ ] Self-update, as the inFAMOUS 2 app does, once there are releases.
 - [ ] A windowed test of every page of the app on this game.
 

@@ -19,7 +19,8 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 - **O único bloqueio conhecido:** um travamento raro no meio da batalha,
   cerca de 1 execução em 40 no build atual (abaixo).
 - **App:** o launcher (do port do Afro Samurai) e uma entrada no
-  RecompLauncher chegaram em 2026-11-30; ainda sem release empacotada.
+  RecompLauncher chegaram em 2026-11-30; a primeira release, v0.1.0, em
+  2026-12-01.
 - **Ainda não:** o capítulo 1 jogado até o fim, o resto da história, uma
   sessão inteira com controle, Windows e Linux.
 
@@ -127,9 +128,14 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       (2026-11-30).
 - [x] RecompLauncher: `recomplauncher.json`, o `--prepare` / `--play` sem
       janela, um zip para a listagem (2026-11-30).
-- [ ] Uma primeira release empacotada (`.dmg` e o zip do RecompLauncher), com
-      o bundle inteiro assinado ad hoc e conferido com `codesign --verify
-      --deep --strict`, sem caminhos da pasta pessoal em nenhum arquivo.
+- [x] A primeira release, v0.1.0 (`.dmg` e o zip do RecompLauncher): o
+      bundle inteiro assinado ad hoc e conferido com `codesign --verify
+      --deep --strict`, nenhum caminho da pasta pessoal em nenhum arquivo, e
+      uma cópia em quarentena aberta como um download: o macOS pede uma vez
+      para liberar um app não notarizado, não diz que está danificado
+      (2026-12-01).
+- [ ] Notarização (precisa de um Developer ID), para a primeira abertura não
+      perguntar nada.
 - [ ] Atualização automática, como no app do inFAMOUS 2, quando houver
       releases.
 - [ ] Um teste em janela de todas as páginas do app com este jogo.

@@ -11,8 +11,8 @@ em Metal. Não é um emulador.
 
 **Ele inicia, joga o prólogo inteiro e roda a batalha do forte do capítulo
 1**, a 59,7–59,8 fps de média em probes limpas do pátio num Apple silicon (os
-menus e os vídeos ficam nos 30 do próprio jogo). Ainda não há release: o
-[app](#o-app) ou [um terminal](#compilando-a-partir-do-código) recompila o
+menus e os vídeos ficam nos 30 do próprio jogo). O [app](#o-app) (primeira
+release: v0.1.0) ou [um terminal](#compilando-a-partir-do-código) recompila o
 jogo a partir do seu próprio disco.
 
 | | |
@@ -73,12 +73,15 @@ Você precisa de um Mac com Apple silicon e do seu próprio **disco de Heavenly
 Sword** (a versão americana `BCUS98132`), como imagem de disco (`.iso`) ou
 uma pasta que tenha `PS3_GAME`.
 
-Ainda não há uma release empacotada. Enquanto não houver:
-
-1. Compile o app uma vez a partir deste repositório: `tools/rebuild.sh
-   launcher` (Node 20+ e Rust) coloca o `Heavenly Sword Launcher.app` em
-   `build/launcher/`. Ele não é notarizado: na primeira vez, botão direito >
-   Abrir.
+1. Baixe o `heavenly-sword-recomp_0.1.0_aarch64.dmg` da
+   [release v0.1.0](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.0)
+   (a [página de releases](https://github.com/erikomis/heavenly-sword-recomp/releases)
+   mostra se há uma mais nova) e arraste o app para Aplicativos. Ele é
+   assinado ad hoc, mas não é notarizado: na primeira vez o macOS diz que
+   "não pôde verificar" se o app está livre de malware. Botão direito > Abrir
+   (ou Ajustes do Sistema > Privacidade e Segurança > Abrir Mesmo Assim). Para
+   compilar o app você mesmo: `tools/rebuild.sh launcher` (Node 20+ e Rust)
+   o coloca em `build/launcher/`.
 2. **Início > Instalar o jogo**: escolha a imagem do seu disco. O app lista o
    que ainda falta no seu Mac (Xcode Command Line Tools, alguns pacotes do
    Homebrew) e depois descriptografa, traduz e compila o jogo a partir do seu
@@ -88,8 +91,9 @@ Ainda não há uma release empacotada. Enquanto não houver:
 3. **Jogar**.
 
 Pelo [RecompLauncher](https://recomplauncher.com), os mesmos passos rodam sem
-a janela do app assim que o jogo estiver listado lá
-([`recomplauncher.json`](recomplauncher.json)).
+a janela do app assim que o jogo estiver listado lá: cada release traz o
+`heavenly-sword-recomp-<versão>-macos-arm64.zip`, o app com o
+[`recomplauncher.json`](recomplauncher.json) no topo.
 
 ## O app
 
@@ -159,7 +163,8 @@ O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md))
   aparecem.
 - **60 fps sustentados** na luta mais pesada do pátio, medidos com o
   protocolo do mesmo save.
-- **O app:** uma primeira release empacotada e a listagem no RecompLauncher.
+- **O app:** a listagem no RecompLauncher, a atualização automática e um teste
+  em janela de todas as páginas com este jogo.
 - **Windows e Linux:** planejados.
 
 ## Compilando a partir do código
