@@ -419,7 +419,7 @@ function fillScreens() {
 // ---- sound outputs (PS3_AUDIO_DEVICE) ---------------------------------------------
 let audioOutputs: string[] = [];
 async function refreshAudioOutputs() {
-  audioOutputs = await invoke<string[]>("list_audio_outputs").catch(() => []);
+  audioOutputs = (await invoke<string[]>("list_audio_outputs").catch(() => [])) ?? [];
   fillAudioOutputs();
 }
 /** The system's default output, the ones the Mac has now, and the saved one
@@ -454,7 +454,8 @@ function renderFeatures() {
   const known = !!status?.builds; // no builds yet: nothing to say
   document.querySelectorAll<HTMLElement>("[data-feature]").forEach((el) => {
     const missing = known && !have.has(el.dataset.feature!);
-    let note = el.querySelector<HTMLElement>(":scope > .needs-rebuild");
+    // a section's note follows its heading; an option's sits in its .opt-text
+    let note = el.querySelector<HTMLElement>(":scope > .needs-rebuild, :scope > .opt-text > .needs-rebuild");
     if (missing && !note) {
       note = document.createElement("p");
       note.className = "hint hint-warn needs-rebuild";

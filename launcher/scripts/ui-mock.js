@@ -31,22 +31,23 @@
   };
   const features = flags.oldBuild
     ? []
-    : ["PS3RECOMP_FULLSCREEN", "PS3RECOMP_MSL_CACHE", "PS3_AA", "PS3_AUDIO_VOLUME", "PS3_GRAIN", "PS3_INPUT_MAP", "PS3_QUIT_GRACE_MS",
-       "PS3_RES_SCALE", "PS3_UPSCALE", "PS3_WINDOW_MODE", "SPURS_JC_JOBLIST_PAR"];
+    : ["PS3RECOMP_FULLSCREEN", "PS3RECOMP_MSL_CACHE", "PS3_AA", "PS3_AUDIO_VOLUME", "PS3_FRAMEGEN_VPCONST", "PS3_GRAIN", "PS3_INPUT_MAP",
+       "PS3_OVERLAY_INI", "PS3_PAD_ADAPTIVE", "PS3_QUIT_GRACE_MS", "PS3_RES_SCALE", "PS3_UPSCALE", "PS3_WINDOW_MODE", "SPURS_JC_JOBLIST_PAR"];
   // the port's layout (input_map.rs, port_defaults): every control, "" = unbound
   const controls = ["cross", "circle", "square", "triangle", "l1", "r1", "l2", "r2", "l3", "r3", "start", "select",
     "up", "down", "left", "right", "ls_up", "ls_down", "ls_left", "ls_right", "rs_up", "rs_down", "rs_left", "rs_right"];
   const layout = (pairs) => Object.fromEntries(controls.map((c) => [c, pairs[c] ? [pairs[c]] : []]));
   const inputDefaults = () => ({
-    keyboard: layout({ cross: "Z", circle: "X", square: "A", triangle: "S", l1: "Q", r1: "W", l2: "1", r2: "2", start: "Return", select: "Tab",
-      up: "Up", down: "Down", left: "Left", right: "Right", ls_up: "Up", ls_down: "Down", ls_left: "Left", ls_right: "Right" }),
-    mouseButtons: layout({}),
+    keyboard: layout({ cross: "K", circle: "L", square: "J", triangle: "I", l1: "Q", r1: "E", l2: "Z", r2: "C", l3: "F", r3: "R",
+      start: "Return", select: "Tab", up: "1", down: "2", left: "3", right: "4", ls_up: "W", ls_down: "S", ls_left: "A", ls_right: "D",
+      rs_up: "Up", rs_down: "Down", rs_left: "Left", rs_right: "Right" }),
+    mouseButtons: layout({ square: "Left", triangle: "Right" }),
     controller: layout({ cross: "a", circle: "b", square: "x", triangle: "y", l1: "leftshoulder", r1: "rightshoulder",
       l2: "lefttrigger", r2: "righttrigger", l3: "leftstick", r3: "rightstick", start: "start", select: "back",
       up: "dpup", down: "dpdown", left: "dpleft", right: "dpright" }),
   });
   const inputMap = { path: `${data}/input.toml`, exists: !!flags.remapped, bindings: inputDefaults(), defaults: inputDefaults() };
-  if (flags.remapped) Object.assign(inputMap.bindings.keyboard, { cross: ["Space"], ls_up: ["W"], ls_down: ["S"], ls_left: ["A"], ls_right: ["D"], square: ["J"], triangle: ["I"] });
+  if (flags.remapped) Object.assign(inputMap.bindings.keyboard, { cross: ["Space"], l1: ["Shift"], r3: ["V"] });
   const now = Math.floor(Date.now() / 1000);
   const root = `${home}/Developer/heavenly-sword-recomp`;
   const builds = {
@@ -65,9 +66,9 @@
     "[cellSysutil] system language 1 (host)",
     "[cellVdec] FFmpeg libavcodec loaded",
     "[cellSaveData] stat callback returned error -4",
-    "[RSX FPS] display=30.00 guest=30.00 avg_ms=33.30 p95_ms=42.10 max_ms=56.80 age_s=0.00",
+    "[RSX FPS] display=59.80 guest=59.80 avg_ms=16.70 p95_ms=17.40 max_ms=24.90 age_s=0.00",
     "[hle] stub cellNetCtlGetInfo (offline)",
-    "[RSX FPS] display=29.00 guest=29.00 avg_ms=34.50 p95_ms=43.40 max_ms=61.10 age_s=0.00",
+    "[RSX FPS] display=59.70 guest=59.70 avg_ms=16.80 p95_ms=17.60 max_ms=26.30 age_s=0.00",
   ].join("\n") + "\n";
   const answers = {
     get_settings: () => settings,
@@ -77,7 +78,7 @@
       disc, icon: null, background: null,
       lastSave: { name: "BCUS98132", title: "Heavenly Sword", subtitle: "Chapter 1", modified: now - 3600 * 5, folder: "/saves" },
       gameRunning: !!flags.running, otherGameRunning: false, rebuildRunning: false, playDir: data, dataRoot: data,
-      hostSupported: true, experimental: false, os: "macos", appBundle: "/Applications/Heavenly Sword Launcher.app", finderIcon: false, version: "0.1.0",
+      hostSupported: true, experimental: false, os: "macos", appBundle: "/Applications/Heavenly Sword Launcher.app", finderIcon: false, version: "0.1.1",
       features,
     }),
     get_input_map: () => inputMap,
@@ -87,14 +88,15 @@
     },
     reset_input_map: () => Object.assign(inputMap, { exists: settings.mouse, bindings: inputDefaults() }),
     list_screens: () => ["Built-in Retina Display", "DELL U2720Q"],
+    list_audio_outputs: () => ["MacBook Pro Speakers", "DualSense Wireless Controller"],
     disc_status: () => disc,
     find_port_dirs: () => [builds],
     check_updates: (a) => ({
       sources: { git: true, branch: "main", commit: "1a2b3c4", subject: "Launcher", commitTime: now - 7200, upstream: "origin/main", behind: 0, ahead: 0, dirty: 0, sourcesTime: now - 7200, fetched: !!a.online, error: null },
       rebuildNeeded: false, builtAt: builds.builtAt,
       app: flags.appUpdate
-        ? { current: "0.1.0", checked: !!a.online, latest: "0.2.0", newer: !!a.online, url: "https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.2.0", notes: "Launcher v0.2.0.", pubDate: null, disabled: false, error: null, installBlocker: "platform", installedPending: null, updatedFrom: null }
-        : { current: "0.1.0", checked: !!a.online, latest: "0.1.0", newer: false, url: null, notes: null, pubDate: null, disabled: false, error: null, installBlocker: "platform", installedPending: null, updatedFrom: flags.updatedFrom ? "0.0.9" : null },
+        ? { current: "0.1.1", checked: !!a.online, latest: "0.2.0", newer: !!a.online, url: "https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.2.0", notes: "Launcher v0.2.0.", pubDate: null, disabled: false, error: null, installBlocker: "platform", installedPending: null, updatedFrom: null }
+        : { current: "0.1.1", checked: !!a.online, latest: "0.1.1", newer: false, url: null, notes: null, pubDate: null, disabled: false, error: null, installBlocker: "platform", installedPending: null, updatedFrom: flags.updatedFrom ? "0.0.9" : null },
     }),
     install_update: () => "0.2.0",
     restart_app: () => null,
@@ -111,7 +113,7 @@
     ],
     check_prereqs: () => ({
       supported: true, clt: true,
-      checks: ["xcode-clt", "deps", "disc", "toolkit", "venv", "keys", "disk", "builds"].map((n) => ({ level: "ok", name: n, message: n === "disk" ? "42 GB free: enough" : "ok", key: "", vars: {}, path: null, optional: false })),
+      checks: ["xcode-clt", "deps", "disc", "toolkit", "venv", "keys", "disk", "builds"].map((n) => ({ level: "ok", name: n, message: n === "disk" ? "42 GB free: enough" : "ok", key: n === "disk" ? "diskEnough" : "", vars: n === "disk" ? { free: 42 } : {}, path: null, optional: false })),
       ok: true, deps: true, brew: true, brewMissing: [], sources: root, elfs: !flags.noBuilds, disc: !flags.noDisc,
       buildsOk: !flags.noBuilds, freeGb: 42, needGb: flags.noBuilds ? 6 : 0,
     }),
