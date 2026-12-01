@@ -130,7 +130,13 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       and `latest.json`; the app checks the signature and its version before
       it swaps itself in place. The first update to install this way is the
       one after v0.1.1.
-- [ ] A windowed test of every page of the app on this game.
+- [ ] A windowed test of every page of the app on this game. Done in a
+      browser so far (2026-12-01): every page and Advanced tab, EN and
+      pt-BR, rendered from the built frontend with `scripts/ui-mock.js` in
+      headless Chrome; it fixed a "rebuild" note that repeated under option
+      rows on every status refresh and three texts carried over from the
+      Afro Samurai app (the controls layout, frame generation at 30, the
+      skinning fps). Still to do: the real app clicked through in a window.
 
 ### Performance
 

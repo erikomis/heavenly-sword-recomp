@@ -141,7 +141,14 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       minisign do projeto e o `latest.json`; o app confere a assinatura e a
       versão antes de se trocar no lugar. A primeira atualização instalada
       assim é a que vier depois da v0.1.1.
-- [ ] Um teste em janela de todas as páginas do app com este jogo.
+- [ ] Um teste em janela de todas as páginas do app com este jogo. Feito
+      num navegador por enquanto (2026-12-01): todas as páginas e abas do
+      Avançado, em EN e pt-BR, renderizadas a partir do front-end compilado
+      com o `scripts/ui-mock.js` no Chrome sem janela; corrigiu um aviso de
+      "recompile" que se repetia nas linhas de opção a cada atualização de
+      status e três textos herdados do app do Afro Samurai (o layout dos
+      controles, a geração de quadros a 30, os fps do skinning). Falta: o
+      app de verdade, clicado numa janela.
 
 ### Desempenho
 
