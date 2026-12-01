@@ -310,23 +310,26 @@ build is not code-signed: right-click the app and choose Open the first time
 
 ## App updates
 
-The self-update code of the inFAMOUS 2 launcher is here
-(`src-tauri/src/update.rs`, `src/update.ts`), switched off by
-`update::SIGNED_UPDATES = false` until the project has an updater signing
-key: the app still looks for a newer release (`latest.json` on the
-`updater` release, then GitHub's latest release) and shows it with a link
-to its page, but does not register the updater plugin (it refuses to start
-without a public key) or install anything.
+The self-update code of the inFAMOUS 2 launcher (`src-tauri/src/update.rs`,
+`src/update.ts`), on since v0.1.1 (`update::SIGNED_UPDATES`). The app reads
+`latest.json` from the `updater` release if there is one, then from GitHub's
+latest release; Updates offers **Download and install**, which fetches the
+`.app.tar.gz` it names, checks its minisign signature against the public key
+in `src-tauri/tauri.conf.json` (the signature must carry the announced
+version: `requireSignedVersion`) and swaps the bundle in place. Not from the
+disk image or a translocated copy: move the app to Applications first.
 
-To turn it on: make a key once with `npx tauri signer generate -w <file>`
-(keep the password), put the public key, the two endpoints of
-`update::ENDPOINTS` and `"requireSignedVersion": true` under
-`plugins.updater` in `src-tauri/tauri.conf.json`, set `SIGNED_UPDATES` to
-true (the `update::tests` check the config), and keep the private key and
-its password as the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for a release build with
-`--config src-tauri/tauri.updater.conf.json`; `scripts/updater_json.py`
-writes the manifest (`python3 scripts/test_updater_json.py` tests it).
+The releases are built on this Mac, not in CI, because of the home-path and
+whole-bundle signing checks: `scripts/package-recomplauncher.sh` makes the
+`.app.tar.gz` from the same checked bundle as the zip and the disk image,
+signs it with the private key (`~/.tauri/heavenly-sword-recomp.key`, or
+`HS_UPDATER_KEY`; its password in the login Keychain as
+`heavenly-sword-recomp-updater`, or `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`)
+and writes `latest.json` with `scripts/updater_json.py`
+(`python3 scripts/test_updater_json.py` tests it; `HS_RELEASE_NOTES=<file>`
+puts the notes in it). Keep a copy of the key and its password somewhere
+safe: without them no installed app accepts another update, and players have
+to download the next version by hand.
 
 The look follows the game's own colours: ink-black panels, paper-white text,
 blood red as the accent and gold for running states (`src/styles.css`). The

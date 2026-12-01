@@ -1,9 +1,18 @@
 #!/bin/zsh
-# The release zip RecompLauncher installs from: "Heavenly Sword Launcher.app"
-# and recomplauncher.json (the repository's) at the top, named
-# heavenly-sword-recomp-<launcher version>-macos-arm64.zip. Local only: it
-# builds and writes a file, it never uploads or publishes anything
-# (attaching the zip to a GitHub release is a separate, manual step).
+# A release's files, all from one checked "Heavenly Sword Launcher.app":
+#
+#   heavenly-sword-recomp-<version>-macos-arm64.zip   for RecompLauncher: the
+#       .app and recomplauncher.json (the repository's) at the top
+#   heavenly-sword-recomp_<version>_aarch64.dmg       for a download by hand
+#   heavenly-sword-recomp_<version>_aarch64.app.tar.gz (+ .sig) and
+#   latest.json                                       the app's own updates,
+#       when the updater key is on this Mac (see below)
+#   SHA256SUMS-macos-arm64.txt
+#
+# Local only: it builds and writes files, it never uploads or publishes
+# anything (attaching them to a GitHub release is a separate, manual step).
+# GitHub's releases/latest/download/latest.json is where installed apps look,
+# so the newest full (not pre-) release must carry latest.json.
 #
 #   scripts/package-recomplauncher.sh [--app <Heavenly Sword Launcher.app>] [--out <folder>]
 #
@@ -113,4 +122,47 @@ print -r -- "==> $zip"
 # the names inside the zip only (zipinfo's header names the zip itself)
 names=$(/usr/bin/zipinfo -1 "$zip")
 [[ $names != *$user* ]] || fail "$zip: a file name holds the account's name"
-print -r -- "Not uploaded: attach it to a GitHub release (tag v$version) by hand when you publish one."
+
+# The same checked .app, for people downloading it by hand: a disk image
+# with an Applications link to drag it to.
+dmg=$out/heavenly-sword-recomp_${version}_aarch64.dmg
+dmgsrc=$stage/dmg; mkdir -p "$dmgsrc"
+/usr/bin/ditto "$app" "$dmgsrc/$name"
+ln -s /Applications "$dmgsrc/Applications"
+rm -f "$dmg"
+/usr/bin/hdiutil create -quiet -volname "${name%.app}" -srcfolder "$dmgsrc" -ov -format UDZO "$dmg" || fail "hdiutil create $dmg failed"
+print -r -- "==> $dmg"
+
+# The app's own updates (src/update.rs): the same .app again as the
+# .app.tar.gz tauri-plugin-updater installs, its minisign signature bound to
+# this version (requireSignedVersion), and latest.json naming both. Made here
+# from the checked bundle, not by `tauri build --config tauri.updater.conf.json`,
+# whose archive is made before the strip and the signing above. The private
+# key never leaves this Mac: HS_UPDATER_KEY (default
+# ~/.tauri/heavenly-sword-recomp.key), its password in
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD or else the login Keychain (service
+# heavenly-sword-recomp-updater). Without the key the release has no
+# updater files and installed apps keep offering a link to the page.
+key=${HS_UPDATER_KEY:-$HOME/.tauri/heavenly-sword-recomp.key}
+assets=("$zip" "$dmg")
+if [ -f "$key" ]; then
+    pw=${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-$(/usr/bin/security find-generic-password -s heavenly-sword-recomp-updater -w 2>/dev/null)} ||
+        fail "the updater key's password: set TAURI_SIGNING_PRIVATE_KEY_PASSWORD or keep it in the Keychain (heavenly-sword-recomp-updater)"
+    tgz=$out/heavenly-sword-recomp_${version}_aarch64.app.tar.gz
+    rm -f "$tgz" "$tgz.sig"
+    COPYFILE_DISABLE=1 /usr/bin/tar --no-xattrs -czf "$tgz" -C "$stage" "$name" || fail "tar $tgz failed"
+    (cd "$launcher" && TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$pw \
+        npx tauri signer sign -f "$key" --app-version "$version" "$tgz" >/dev/null) || fail "signing $tgz failed"
+    [ -s "$tgz.sig" ] || fail "no $tgz.sig"
+    notes=()
+    [ -n "$HS_RELEASE_NOTES" ] && notes=(--notes-file "$HS_RELEASE_NOTES")
+    /usr/bin/python3 -I "$here/updater_json.py" make --tag "v$version" --asset "$tgz" --sig "$tgz.sig" \
+        "${notes[@]}" --out "$out/latest.json" || fail "latest.json failed"
+    print -r -- "==> $tgz (+ .sig, latest.json)"
+    assets+=("$tgz")
+else
+    print -r -- "no updater key at $key: no .app.tar.gz or latest.json (installed apps link to the release page)"
+fi
+(cd "$out" && /usr/bin/shasum -a 256 "${assets[@]:t}" > SHA256SUMS-macos-arm64.txt)
+cat "$out/SHA256SUMS-macos-arm64.txt"
+print -r -- "Not uploaded: attach $out's files to a GitHub release (tag v$version) by hand when you publish one."

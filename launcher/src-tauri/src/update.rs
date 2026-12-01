@@ -257,7 +257,7 @@ pub fn disabled() -> bool {
 /// on (README, "App updates"). Off, a newer release is still found and shown,
 /// with a link to its page instead of Download and install, and lib.rs does
 /// not register the updater plugin (it refuses to start without a key).
-pub const SIGNED_UPDATES: bool = false;
+pub const SIGNED_UPDATES: bool = true;
 
 /// Why the bundle at `bundle` cannot be replaced in place (see AppUpdate).
 fn blocker_for(bundle: Option<&Path>) -> Option<&'static str> {
