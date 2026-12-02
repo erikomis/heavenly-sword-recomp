@@ -62,6 +62,10 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 
 ### Stability
 
+- [x] Two memory leaks in battle (2026-12-02): the lock and condition
+      variable of every short-lived SPU task, and Metal texture descriptors
+      with no autorelease pool to drain. Heap growth over 380 s of the fort
+      battle: 68.6 MB before, none after.
 - [ ] Brief hitches reported in manual fort combat. Run the same scene alone,
       without frame dumps, and inspect the worst present intervals with
       `tools/frametimes.py --worst 10 --stall-ms 50`; the original report

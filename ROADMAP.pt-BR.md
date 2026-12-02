@@ -68,6 +68,10 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
 ### Estabilidade
 
+- [x] Dois vazamentos de memória na batalha (2026-12-02): a trava e a
+      variável de condição de cada task SPU de vida curta, e descritores de
+      textura do Metal sem um pool de autorelease que esvazie. Crescimento do
+      heap em 380 s da batalha do forte: 68,6 MB antes, nenhum depois.
 - [ ] Engasgos curtos relatados em combate manual no forte. Rodar a mesma
       cena sozinha, sem frame dumps, e olhar os piores intervalos de
       apresentação com `tools/frametimes.py --worst 10 --stall-ms 50`; o
