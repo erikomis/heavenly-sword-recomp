@@ -62,9 +62,13 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 - [ ] **Jogar o capítulo 1 até o fim** e validar os checkpoints, as
       transições e os reinícios do áudio além das probes da batalha do
       forte.
-- [ ] **O resto da história:** conferir em cada capítulo seguinte se há
-      módulos SPU novos ou entradas indiretas que caem no interpretador, e
-      traduzi-los conforme aparecerem.
+- [ ] **O resto da história:** os capítulos não trazem módulos SPU próprios.
+      Os 465 WADs do disco (57.492 entradas, 11,5 GB descomprimidos,
+      2026-12-02) não têm nenhum ELF de SPU, nenhum módulo de job
+      `0xC0DEC0DE` e nenhum ELF ou SELF de PPU; a mesma busca no EBOOT acha
+      as 3 imagens e os 12 módulos já traduzidos. Falta: as entradas
+      indiretas desses módulos que só um capítulo seguinte alcança, o que
+      exige jogar os capítulos; traduzi-las conforme aparecerem.
 
 ### Estabilidade
 
