@@ -57,9 +57,11 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       own. All 465 WADs of the disc (57,492 entries, 11.5 GB inflated,
       2026-12-02) hold no SPU ELF, no `0xC0DEC0DE` job module and no PPU ELF
       or SELF; the same search on the EBOOT finds the 3 images and 12 modules
-      already lifted. Left: the indirect entries of those modules that only a
-      later chapter reaches, which need the chapters played; lift them as they
-      appear.
+      already lifted. In those modules, every code address an `ila` loads or a
+      pointer table holds has a lifted entry; some 200 routine heads that
+      nothing found names (about 160 of them in two job modules) have none.
+      Left: whether a later chapter reaches one of those, which needs the
+      chapters played (`SPU_INTERP_STATS` shows it); lift them as they appear.
 
 ### Stability
 

@@ -62,9 +62,12 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       Os 465 WADs do disco (57.492 entradas, 11,5 GB descomprimidos,
       2026-12-02) não têm nenhum ELF de SPU, nenhum módulo de job
       `0xC0DEC0DE` e nenhum ELF ou SELF de PPU; a mesma busca no EBOOT acha
-      as 3 imagens e os 12 módulos já traduzidos. Falta: as entradas
-      indiretas desses módulos que só um capítulo seguinte alcança, o que
-      exige jogar os capítulos; traduzi-las conforme aparecerem.
+      as 3 imagens e os 12 módulos já traduzidos. Nesses módulos, todo
+      endereço de código carregado por um `ila` ou guardado numa tabela de
+      ponteiros tem entrada traduzida; umas 200 rotinas que nada encontrado
+      nomeia (umas 160 em dois módulos de job) não têm. Falta: saber se um
+      capítulo seguinte alcança alguma delas, o que exige jogar os capítulos
+      (o `SPU_INTERP_STATS` mostra); traduzi-las conforme aparecerem.
 
 ### Estabilidade
 
