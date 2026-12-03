@@ -5,7 +5,7 @@
 Estado do port nativo de Heavenly Sword (`BCUS98132`, disco v01.00) para
 macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
-## Visão geral (2026-11-30)
+## Visão geral (2026-12-02)
 
 - **Roda:** boot, logos, a instalação dos dados do jogo, a tela de título, o
   menu principal e o vídeo de apresentação dele, o prólogo inteiro
@@ -16,8 +16,9 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
   pátio, nenhum quadro acima de 33 ms (menus e FMV nos 30 do jogo). Os 60
   sustentados na luta mais pesada ainda precisam ser confirmados
   ([protocolo](docs/performance.md)).
-- **O único bloqueio conhecido:** um travamento raro no meio da batalha,
-  cerca de 1 execução em 40 no build atual (abaixo).
+- **O travamento no meio da batalha:** achado e corrigido em 2026-12-02
+  (abaixo): 2 em 20 execuções da batalha do forte antes, nenhum em 42
+  depois.
 - **App:** o launcher (do port do Afro Samurai) e uma entrada no
   RecompLauncher chegaram em 2026-11-30; a primeira release, v0.1.0, em
   2026-12-01.
@@ -30,35 +31,30 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
 ### Bloqueios
 
-- [ ] **O travamento no meio da batalha.** A imagem para enquanto o som
-      continua. O que já está provado:
-  - A thread principal da PPU dorme no semáforo leve do gerenciador de jobs
-    (`func_00E24108` → `func_00B6FD7C` → `sys_event_queue_receive`), o
-    semáforo de "PPU ociosa" em `[jobmgr+0x4C]`, na fila 5 ou 6. Quem o posta
-    é o gerenciador de jobs da PPU, depois de baixar a contagem de espera, e,
-    do lado da SPU, o post de semáforo dos job modules (`spu_0000`
-    `0x1C298`, que manda o "acorda" por `0x24A50`).
-  - No travamento, todas as tasks SPU do Havok estão paradas: quatro esperam
-    no semáforo de trabalho vazio (`[jobmgr+0x54]`, fila 7, postado só pela
-    thread principal), as outras nos laços do bitmap de slots. Todo o
-    trabalho foi pego, e mesmo assim a thread principal ainda espera alguma
-    coisa: uma conclusão ou o "acorda" dela se perdeu.
-  - Descartados: uma atualização perdida entre o `stwcx` da PPU e o `PUTLLC`
-    da SPU (o bitmap de reserva nunca é limpo, o `PUTLLC` compara a linha
-    inteira sob a trava da lock line); o pool de tasks sozinho (uma execução
-    antiga, sem o pool, também travou); uma palavra velha no mailbox de
-    entrada da SPU fazendo o `0x24A50` pular o envio (um rastreio
-    `[HSDBG send-skip]` nunca disparou em 10 execuções, e cada task começa
-    com um contexto novo).
-  - Frequência: 1 travamento nas 13 primeiras execuções no código atual,
-    depois 0 em 35 execuções com o rastreio completo das filas de eventos
-    ligado (`PS3_EVTQ_RING=all`). Ou o rastreio (um timestamp e operações
-    atômicas em cada envio e recebimento) fecha a janela da corrida, ou o
-    travamento é mais raro do que parecia.
-  - Próximo passo: caçar com o rastreio desligado (ou numa versão só com
-    contadores, sem ler o relógio) para ver se o travamento volta, e então
-    ler, no momento do travamento, se o "acorda" da SPU para aquele semáforo
-    chegou a ser enviado.
+- [x] **O travamento no meio da batalha** (2026-12-02). A imagem parava
+      enquanto o som continuava: a thread principal da PPU dormia no
+      semáforo de "PPU ociosa" do gerenciador de jobs esperando uma conclusão
+      que nunca chegava, porque uma task do Havok (`spu_0000`) esperava para
+      sempre por um slot livre de buffer de job.
+  - A causa: o alocador de slots (`0x1A2DC`) manda um único pedido à thread
+    da PPU que repõe os slots quando o bitmap está vazio, e depois só espera
+    o bitmap mudar. Quando outras tasks pegavam essa reposição primeiro,
+    quem pediu acordava com o bitmap vazio e o seu único pedido já gasto.
+    Dois travamentos pegos só com contadores (`PS3_EVTQ_RING=watch`)
+    mostraram isso: todo "acorda" enviado pela SPU tinha sido recebido, a
+    thread de reposição dormia sem nada pendente e a task esperava num
+    bitmap sem slot livre e sem reposição a caminho. O bitmap não vaza: no
+    jogo normal a contagem de slots livres oscila de 0 a 13.
+  - A correção (`tools/spu_patches.py`, aplicada ao código traduzido depois
+    da tradução das SPUs) pede de novo quando a task acorda com esse bitmap
+    vazio, no máximo a cada 2 ms; `HS_SLOT_REREQ=0` a desliga. Alguns dos
+    pedidos a mais encontram a fila de reposição cheia (142 em 30
+    execuções); o próximo sai 2 ms depois. Além desses pedidos, a fila só
+    leva a mensagem da PPU que encerra a thread de reposição numa troca de
+    fase, e nenhuma dessas falhou.
+  - Probes de sete minutos na batalha do forte: 2 travamentos em 20
+    execuções antes, 0 em 42 depois. Isso descarta a frequência antiga, não
+    uma muito mais rara; o próximo teste é uma sessão longa jogada.
 - [ ] **Jogar o capítulo 1 até o fim** e validar os checkpoints, as
       transições e os reinícios do áudio além das probes da batalha do
       forte.
@@ -239,7 +235,9 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       honestos; [o protocolo de medição do capítulo 1](docs/performance.md).
 - [x] `PS3_EVTQ_RING`: um anel por fila com os últimos envios, recebimentos e
       envios da SPU, despejado quando um recebimento fica bloqueado por mais
-      de 4 s (a caça ao travamento).
+      de 4 s; `watch` guarda só contadores e lista também cada SPU que segura
+      uma reserva. Com `PS3_WATCH_WORD` (uma palavra do jogo amostrada ao
+      longo da execução), as ferramentas que acharam o travamento.
 - [x] [`AGENTS.md`](AGENTS.md): o manual de operação para quem (pessoa ou
       agente) trabalha aqui.
 

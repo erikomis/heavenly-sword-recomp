@@ -68,5 +68,11 @@ for elf in "$IMG"/spu_*.elf; do
         echo "  FAILED, see cache/lift_spu_${stem}.log" >&2; exit 1; }
 done
 
+# Fixes to the lifted code (tools/spu_patches.py): each one checks that the
+# block it replaces is there exactly once, so a lifter change stops here
+# instead of building without it.
+"$PY" -I "$here/spu_patches.py" "$SPU" ||
+    { echo "  tools/spu_patches.py failed (see above)" >&2; exit 1; }
+
 "$PY" "$KIT/build_spu_workloads.py" --images "$IMG" \
     --lifted "$SPU" --out "$SPU/spu_workloads.c" --constructor --skip-lift

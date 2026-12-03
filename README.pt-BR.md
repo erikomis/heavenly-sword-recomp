@@ -35,9 +35,8 @@ mesmo autor. Veja [CREDITS.pt-BR.md](CREDITS.pt-BR.md).
 > [!WARNING]
 > **Alpha inicial, não jogado do começo ao fim.** O jogo roda do boot até o
 > fim do prólogo e entra na batalha do forte do capítulo 1, só em macOS com
-> Apple silicon. Um travamento raro no meio de uma batalha ainda pode parar
-> uma sessão (veja [Problemas conhecidos](#problemas-conhecidos)). O resto do
-> jogo ainda não foi jogado. O que falta está no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
+> Apple silicon. O resto do jogo ainda não foi jogado. O que falta está no
+> [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
 > **Este repositório não contém dados do jogo, firmware, chaves da Sony nem
 > nada traduzido a partir deles.** Cada um gera tudo isso localmente a partir
@@ -55,7 +54,7 @@ mesmo autor. Veja [CREDITS.pt-BR.md](CREDITS.pt-BR.md).
 | De volta ao menu com CHAPTER SELECT liberado, o capítulo 1 e a batalha do forte | ✅ em probes |
 | Som (o mixer SPU do FMOD Ex), reinícios do áudio entre fases | ✅ |
 | Desempenho | ✅ 59,73–59,78 fps de média em 210 s em probes limpas do pátio, nenhum quadro acima de 33 ms; 60 sustentados na luta mais pesada ainda a confirmar ([protocolo](docs/performance.md)) |
-| Travamento no meio da batalha | ⚠️ cerca de 1 execução em 40 no build atual; sendo caçado ([ROADMAP](ROADMAP.pt-BR.md)) |
+| Travamento no meio da batalha | ✅ corrigido em 2026-12-02: 2 em 20 execuções da batalha do forte antes, 0 em 42 depois ([ROADMAP](ROADMAP.pt-BR.md)) |
 | Teclado e mouse (layout para jogo de luta corpo a corpo, câmera no mouse, remapeável) | ✅ |
 | Controle (DualSense, DualShock 4 e Xbox pelo SDL), vibração | 🧪 no toolkit; falta uma sessão inteira com controle |
 | Menu dentro do jogo (F1 / Cmd+, / L3+R3): imagem, áudio, controles, HUD de desempenho | 🧪 no toolkit, ainda não conferido neste jogo |
@@ -139,11 +138,6 @@ CPU/GPU) e **Sair do jogo**.
 
 ## Problemas conhecidos
 
-- **Um travamento raro no meio de uma batalha.** A thread principal dorme no
-  semáforo do gerenciador de jobs e nada a acorda: a imagem para enquanto o
-  som continua. Visto em cerca de 1 execução em 40 no build atual, sempre no
-  capítulo 1. As evidências e o que já foi descartado estão no
-  [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md) e no [docs/performance.md](docs/performance.md).
 - **Engasgos curtos** relatados em combate manual no forte, ainda não
   isolados da probe automática que rodava ao mesmo tempo.
 - Na primeira vez que o jogo mostra um efeito novo, os shaders dele são
@@ -155,9 +149,6 @@ CPU/GPU) e **Sair do jogo**.
 
 O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md)):
 
-- **O travamento no meio da batalha:** pegá-lo com o rastreamento das filas
-  de eventos (`PS3_EVTQ_RING`) para saber se o "job terminado" da SPU é
-  enviado e se perde, ou se nunca é enviado.
 - **O capítulo 1 inteiro, depois o resto da história:** checkpoints,
   transições, reinícios do áudio; módulos SPU novos traduzidos conforme
   aparecem.

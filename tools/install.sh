@@ -85,7 +85,7 @@ step() {   # <step> <input file...>
 }
 step analyse "$HS_EBOOT" "$here/setup_toolkit.sh" "$HS_ROOT"/patches/*.patch(N)
 step lift "$here/rebuild.sh" "$here/augment_functions.py" "$here/jumptables.txt"
-step spu "$here/lift_spu.sh" "$here/lift_pm.py" "$here/lift_jobmods.sh" "$here/spu_pointer_entries.py"
+step spu "$here/lift_spu.sh" "$here/lift_pm.py" "$here/lift_jobmods.sh" "$here/spu_pointer_entries.py" "$here/spu_patches.py"
 
 BUILD_ALLOW_FULL=1 "$here/rebuild.sh" build
 say "done"

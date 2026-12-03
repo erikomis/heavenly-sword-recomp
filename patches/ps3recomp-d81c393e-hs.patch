@@ -13275,6 +13275,67 @@ index 623f285b..94c5688b 100644
                spu_interp_run(ctx, p);
                return;
            } }
+diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
+index 2d3d93a4..7639b1e5 100644
+--- a/runtime/spu/spu_coherency.c
++++ b/runtime/spu/spu_coherency.c
+@@ -505,6 +505,43 @@ void spu_coh_notify_write(uint32_t ea)
+     }
+ }
+ 
++/* Diagnostic (PS3_EVTQ_RING=watch, sys_event.c): every registered
++ * reservation holder -- image, pc, the line it last reserved and whether the
++ * reservation still stands, its event mask and status -- and each distinct
++ * line's 128 bytes as the guest sees them now. Read without the lock: this
++ * runs once, from the watchdog, when a PPU receive has been blocked for
++ * seconds, so a torn word costs nothing. Names what every SPU is waiting on
++ * when the PPU waits on them. */
++void spu_coh_dump_holders(void)
++{
++    extern uint8_t* vm_base;
++    uint32_t lines[64]; unsigned nl = 0;
++    const unsigned n = s_coh_n;
++    fprintf(stderr, "[coh-holders] %u registered\n", n);
++    for (unsigned i = 0; i < n; i++) {
++        const spu_context* c = s_coh_ctxs[i];
++        if (!c) continue;
++        const uint32_t ea = __atomic_load_n(&c->resv_ea, __ATOMIC_RELAXED);
++        fprintf(stderr, "[coh-holders] #%u img=%d spu=0x%X pc=0x%05X status=0x%X resv=%s ea=0x%08X evmask=0x%X evstat=0x%X\n",
++                i, c->image_id, c->spu_id, c->pc & 0x3FFFFu, c->status,
++                __atomic_load_n(&c->resv_valid, __ATOMIC_RELAXED) ? "held" : "lost",
++                ea, c->event_mask, __atomic_load_n(&c->event_status, __ATOMIC_RELAXED));
++        const uint32_t line = ea & ~127u;
++        int seen = !line;
++        for (unsigned k = 0; k < nl && !seen; k++) seen = lines[k] == line;
++        if (!seen && nl < 64) lines[nl++] = line;
++    }
++    for (unsigned k = 0; vm_base && k < nl; k++) {
++        fprintf(stderr, "[coh-holders] line 0x%08X:", lines[k]);
++        for (uint32_t o = 0; o < 128; o += 4) {
++            const uint8_t* p = vm_base + lines[k] + o;
++            fprintf(stderr, "%s%02X%02X%02X%02X", o % 32 ? " " : "\n[coh-holders]   ", p[0], p[1], p[2], p[3]);
++        }
++        fprintf(stderr, "\n");
++    }
++    fflush(stderr);
++}
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/runtime/spu/spu_coherency.h b/runtime/spu/spu_coherency.h
+index 55a2cbe0..1cb00249 100644
+--- a/runtime/spu/spu_coherency.h
++++ b/runtime/spu/spu_coherency.h
+@@ -82,6 +82,8 @@ void spu_coh_notify_write(uint32_t ea);
+  * transient (stack-allocated) spu_context goes out of scope. */
+ void spu_coh_unregister(spu_context* ctx);
+ void spu_coh_forget_range(uintptr_t lo, uintptr_t hi);  /* thread exit */
++/* Diagnostic: every reservation holder and its line, to stderr. */
++void spu_coh_dump_holders(void);
+ /* As above, but leaves `self`'s own reservation alone: an SPU's own MFC
+  * write does not cost it its reservation on hardware. */
+ void spu_coh_notify_write_except(uint32_t ea, const void* self);
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
 index b68b18e8..2ecbeea7 100644
 --- a/runtime/spu/spu_dma.h
@@ -13638,7 +13699,7 @@ index 00000000..22ba5d95
 +#endif
 +}
 diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
-index 6879b0ea..c5009c9d 100644
+index 6879b0ea..db878f4a 100644
 --- a/runtime/syscalls/lv2_register.c
 +++ b/runtime/syscalls/lv2_register.c
 @@ -1420,12 +1420,49 @@ static int64_t sys_spu_thread_group_terminate_handler(ppu_context* ctx)
@@ -13692,7 +13753,28 @@ index 6879b0ea..c5009c9d 100644
      fflush(stderr);
      ctx->gpr[3] = 0;
      return 0;
-@@ -2501,6 +2538,45 @@ static int64_t sys_spu_thread_stub(ppu_context* ctx)
+@@ -1728,6 +1765,12 @@ static int spu_deliver_user_event(spu_context* spu, uint32_t value)
+     }
+     if (code >= 128) return 0;
+     uint32_t result = CELL_EINVAL;
++    /* PS3_EVTQ_RING (sys_event.c): a SPURS send_event with no data word queued
++     * is answered EINVAL and pushes nothing -- record it, it is otherwise silent. */
++    extern void sys_event_ring_note(uint32_t, uint32_t, uint32_t, uint32_t, uint64_t, uint64_t);
++    if (!spu->ch_out_mbox.count && !spu->spu_group_id)
++        sys_event_ring_note(spurs_port_queue(code & 63), 5, 0x100u | (uint32_t)(spu->image_id & 0xFF),
++                            CELL_EINVAL, value, 0);
+     if (spu->ch_out_mbox.count) {
+         uint32_t data = spu_channel_read(&spu->ch_out_mbox);
+         unsigned port = code & 63;
+@@ -1757,6 +1800,7 @@ static int spu_deliver_user_event(spu_context* spu, uint32_t value)
+                 spu->spu_id, ((uint64_t)port << 32) | (value & 0xFFFFFFu), data);
+             result = rc == 0 ? CELL_OK : CELL_EBUSY;
+         }
++        sys_event_ring_note(queue, 4, 0x100u | (uint32_t)(spu->image_id & 0xFF), result, value, data);
+     }
+     if (code < 64) spu_channel_write(&spu->ch_in_mbox, result);
+     return 1;
+@@ -2501,6 +2545,45 @@ static int64_t sys_spu_thread_stub(ppu_context* ctx)
      return 0;
  }
  
@@ -13738,7 +13820,7 @@ index 6879b0ea..c5009c9d 100644
  
  
  /* sys_usbd_receive_event (540) -- a BLOCKING receive, not a poll.
-@@ -2648,8 +2724,8 @@ void lv2_register_all_syscalls(lv2_syscall_table* tbl)
+@@ -2648,8 +2731,8 @@ void lv2_register_all_syscalls(lv2_syscall_table* tbl)
      lv2_syscall_register(tbl, SYS_SPU_THREAD_SET_SPU_CFG,    sys_spu_thread_set_spu_cfg_handler);
      lv2_syscall_register(tbl, SYS_SPU_THREAD_GET_SPU_CFG,    sys_spu_thread_get_spu_cfg_handler);
      lv2_syscall_register(tbl, SYS_SPU_THREAD_WRITE_SPU_MB,  sys_spu_thread_write_spu_mb_handler);
@@ -13781,6 +13863,297 @@ index 9041b409..4e4976d2 100644
              break;
          }
      }
+diff --git a/runtime/syscalls/sys_event.c b/runtime/syscalls/sys_event.c
+index 25bca77a..b7f9e464 100644
+--- a/runtime/syscalls/sys_event.c
++++ b/runtime/syscalls/sys_event.c
+@@ -10,6 +10,11 @@
+ #include "../spu/spu_workload.h"   /* spu_elf_image_size, spu_workload_dispatch_async */
+ #include <string.h>
+ #include <stdlib.h>               /* getenv */
++#include <time.h>
++#ifndef _WIN32
++#include <pthread.h>
++#include <unistd.h>               /* usleep */
++#endif
+ #include "ps3emu/log_first.h"
+ #ifdef PS3_SYNC_TEST_HOOKS
+ extern int ps3_sync_test_hook(const char* point, uint32_t id);
+@@ -31,6 +36,235 @@ sys_event_queue_info g_sys_event_queues[SYS_EVENT_QUEUE_MAX];
+ sys_event_port_info  g_sys_event_ports[SYS_EVENT_PORT_MAX];
+ sys_event_flag_info  g_sys_event_flags[SYS_EVENT_FLAG_MAX];
+ 
++/* PS3_EVTQ_RING=<queue id>|all: the last 128 operations on each traced queue,
++ * printed when a receive on it has been blocked for 4 s.
++ *
++ * A deadlock between a PPU thread asleep in sys_event_queue_receive and an
++ * SPU waiting on a count that PPU thread would raise has two opposite causes:
++ * the wake event was produced and the receive missed it, or it never was
++ * produced (or an SPU send_event failed on its silent paths). EVT_PUSHLOG
++ * shows the first 200 pushes, which a freeze minutes in is far past;
++ * PS3_EVQSTAT shows totals. This keeps the tail: every push (and its result),
++ * every receive start and end (with the thread and the event returned), and
++ * every SPU send_event routed to the queue.
++ *
++ * Each record also carries a guest word. A receiver parked in a lightweight
++ * semaphore (count word behind a pointer at +4, its queue id at +0xC, the
++ * struct in r31 across the syscall -- Heavenly Sword's job manager) names it
++ * at recv-begin, and every later record on that queue samples the count it
++ * shares with its producers. Off, it costs one load and compare per push and
++ * receive. */
++#define EVTQ_RING_N 128u
++typedef struct {
++    uint64_t ns;
++    uint64_t a, b;
++    uint32_t kind, tid, rc, word;
++} evtq_ring_rec;
++static evtq_ring_rec s_evtq_ring[SYS_EVENT_QUEUE_MAX + 1][EVTQ_RING_N];
++static uint32_t      s_evtq_ring_pos[SYS_EVENT_QUEUE_MAX + 1];
++static uint32_t      s_evtq_q_struct[SYS_EVENT_QUEUE_MAX + 1];  /* waiter's r31 */
++static int           s_evtq_ring_q = -1;     /* -1 unread, 0 off, >0 one queue, 1000 all, 2000 watch */
++/* PS3_EVTQ_RING=watch: no ring. Every receive stamps its start (one clock read,
++ * already a syscall), and pushes, receives and SPU sends only bump relaxed
++ * per-queue counters, each queue on its own cache lines. The ring's clock read
++ * and shared-slot writes on every push may close the very race it is hunting
++ * (0 freezes in 35 runs with it on, 1 in 13 without); this keeps the evidence
++ * a freeze needs -- did the wake-up event get pushed, is it still pending, what
++ * does the semaphore word say -- at the cost of a counter. */
++enum { EVTQ_PUSH_OK, EVTQ_PUSH_FAIL, EVTQ_SPU_OK, EVTQ_SPU_FAIL, EVTQ_SPU_NODATA,
++       EVTQ_RECV_BEGIN, EVTQ_RECV_END, EVTQ_NCNT };
++typedef struct { _Alignas(128) uint64_t n[EVTQ_NCNT]; } evtq_counters;
++static evtq_counters s_evtq_cnt[SYS_EVENT_QUEUE_MAX + 1];
++static uint64_t      s_evtq_wait_since[64];  /* per (tid & 63): receive start, 0 = not waiting */
++static uint32_t      s_evtq_wait_q[64];
++static uint64_t      s_evtq_last_dump;
++static const char* const s_evtq_kind[] = { "?", "push", "recv-begin", "recv-end",
++                                           "spu-send", "spu-send-nodata" };
++
++static uint64_t evtq_ring_now(void)
++{
++#ifdef _WIN32
++    return (uint64_t)GetTickCount64() * 1000000ull;
++#else
++    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
++#endif
++}
++
++static uint32_t evtq_be32(uint32_t ea)
++{
++    uint32_t w = 0;
++    if (vm_base && ea && vm_is_valid_addr(ea) && vm_is_valid_addr(ea + 3)) { memcpy(&w, vm_base + ea, 4); w = __builtin_bswap32(w); }
++    return w;
++}
++
++/* The count word of the semaphore whose struct is `st` (0 if none). */
++static uint32_t evtq_sem_word(uint32_t st)
++{
++    if (!st) return 0;
++    const uint32_t p = evtq_be32(st + 4);
++    return p ? evtq_be32(p) : 0;
++}
++
++static void evtq_ring_dump(uint32_t q, const char* why)
++{
++    if (q == 0 || q > SYS_EVENT_QUEUE_MAX) return;
++    const uint32_t end = __atomic_load_n(&s_evtq_ring_pos[q], __ATOMIC_ACQUIRE);
++    const uint32_t n = end < EVTQ_RING_N ? end : EVTQ_RING_N;
++    const uint64_t now = evtq_ring_now();
++    const uint32_t st = s_evtq_q_struct[q];
++    if (s_evtq_ring_q == 2000) {
++        const uint64_t* c = s_evtq_cnt[q].n;
++        const sys_event_queue_info* qi = &g_sys_event_queues[q - 1];
++        const uint32_t cp = st ? evtq_be32(st + 4) : 0u;
++        fprintf(stderr, "[evtq-watch] q=%u %s: pending=%u receivers=%u | push ok=%llu fail=%llu"
++                        " | spu-send ok=%llu fail=%llu nodata=%llu | recv begin=%llu end=%llu"
++                        " | sem struct 0x%08X count-ptr 0x%08X word 0x%08X\n",
++                q, why, (unsigned)qi->count, (unsigned)qi->waiters,
++                (unsigned long long)c[EVTQ_PUSH_OK], (unsigned long long)c[EVTQ_PUSH_FAIL],
++                (unsigned long long)c[EVTQ_SPU_OK], (unsigned long long)c[EVTQ_SPU_FAIL],
++                (unsigned long long)c[EVTQ_SPU_NODATA], (unsigned long long)c[EVTQ_RECV_BEGIN],
++                (unsigned long long)c[EVTQ_RECV_END], st, cp, evtq_sem_word(st));
++        if (cp) {   /* the whole line: the sibling semaphores share it */
++            const uint32_t line = cp & ~127u;
++            fprintf(stderr, "[evtq-watch] line 0x%08X:", line);
++            for (uint32_t o = 0; o < 128; o += 4)
++                fprintf(stderr, "%s%08X", o % 32 ? " " : "\n[evtq-watch]   ", evtq_be32(line + o));
++            fprintf(stderr, "\n");
++            /* A semaphore waiter: show what every SPU is waiting on too. */
++            extern void spu_coh_dump_holders(void);
++            spu_coh_dump_holders();
++        }
++        fflush(stderr);
++        return;
++    }
++    fprintf(stderr, "[evtq-ring] q=%u %s: last %u ops (of %u); sem struct 0x%08X"
++                    " count-ptr 0x%08X word 0x%08X now\n",
++            q, why, n, end, st, st ? evtq_be32(st + 4) : 0u, evtq_sem_word(st));
++    for (uint32_t i = end - n; i != end; i++) {
++        const evtq_ring_rec* r = &s_evtq_ring[q][i % EVTQ_RING_N];
++        fprintf(stderr, "[evtq-ring] %9.3f ms ago %-15s tid=0x%-3X rc=0x%08X a=0x%llX b=0x%llX word=0x%08X\n",
++                (double)(now - r->ns) / 1e6, s_evtq_kind[r->kind < 6 ? r->kind : 0], r->tid, r->rc,
++                (unsigned long long)r->a, (unsigned long long)r->b, r->word);
++    }
++    fflush(stderr);
++}
++
++#ifndef _WIN32
++static void* evtq_ring_watch(void* arg)
++{
++    (void)arg;
++    for (;;) {
++        usleep(500000);
++        const uint64_t now = evtq_ring_now();
++        int dumped = 0;
++        for (int t = 0; t < 64; t++) {
++            const uint64_t since = __atomic_load_n(&s_evtq_wait_since[t], __ATOMIC_ACQUIRE);
++            if (since && now - since > 4000000000ull && since > s_evtq_last_dump) {
++                char why[64];
++                snprintf(why, sizeof why, "tid %d blocked %.1f s", t, (double)(now - since) / 1e9);
++                evtq_ring_dump(s_evtq_wait_q[t], why);
++                dumped = 1;
++            }
++        }
++        if (dumped) s_evtq_last_dump = now;
++    }
++    return NULL;
++}
++
++/* PS3_WATCH_WORD=<ea>[:<mask>] (default mask 0xFFFFFFFF): a thread reads the
++ * big-endian guest word at <ea> every millisecond and, every 5 s, prints how
++ * many of the mask's bits were set at the least and at the most, the number of
++ * changes it saw, and the last value. A free-slot bitmap that leaks shows as a
++ * maximum that only ever falls. Reads only; one load a millisecond. */
++static void* watch_word_thread(void* arg)
++{
++    (void)arg;
++    const char* e = getenv("PS3_WATCH_WORD");
++    char* end = NULL;
++    const uint32_t ea = (uint32_t)strtoul(e, &end, 0);
++    const uint32_t mask = (end && *end == ':') ? (uint32_t)strtoul(end + 1, NULL, 0) : 0xFFFFFFFFu;
++    fprintf(stderr, "[watch-word] 0x%08X mask 0x%08X, every 1 ms, summary every 5 s\n", ea, mask);
++    uint32_t prev = 0; int have = 0;
++    for (uint64_t win = 0;; win++) {
++        int lo = 33, hi = -1; unsigned changes = 0; uint32_t last = 0;
++        for (int i = 0; i < 5000; i++) {
++            usleep(1000);
++            if (!vm_base) continue;
++            const uint32_t w = evtq_be32(ea);
++            const int pc = __builtin_popcount(w & mask);
++            if (pc < lo) lo = pc;
++            if (pc > hi) hi = pc;
++            if (have && w != prev) changes++;
++            prev = w; have = 1; last = w;
++        }
++        if (hi >= 0)
++            fprintf(stderr, "[watch-word] t=%llus 0x%08X: bits set min=%d max=%d, %u changes, last 0x%08X\n",
++                    (unsigned long long)((win + 1) * 5), ea, lo, hi, changes, last);
++    }
++    return NULL;
++}
++#endif
++
++static int evtq_ring_on(uint32_t queue_id)
++{
++    if (__builtin_expect(s_evtq_ring_q < 0, 0)) {
++#ifndef _WIN32
++        if (getenv("PS3_WATCH_WORD")) {
++            pthread_t tw;
++            if (pthread_create(&tw, NULL, watch_word_thread, NULL) == 0) pthread_detach(tw);
++        }
++#endif
++        const char* e = getenv("PS3_EVTQ_RING");
++        int q = !e ? 0 : !strcmp(e, "all") ? 1000 : !strcmp(e, "watch") ? 2000 : atoi(e);
++        if (q > 0) {
++#ifndef _WIN32
++            pthread_t th;
++            if (pthread_create(&th, NULL, evtq_ring_watch, NULL) == 0) pthread_detach(th);
++#endif
++            if (q == 2000) fprintf(stderr, "[evtq-watch] counting every queue, no ring\n");
++            else fprintf(stderr, "[evtq-ring] tracing %s %d\n", q == 1000 ? "all queues" : "queue", q);
++        }
++        s_evtq_ring_q = q;
++    }
++    if (queue_id == 0 || queue_id > SYS_EVENT_QUEUE_MAX) return 0;
++    return s_evtq_ring_q >= 1000 || (s_evtq_ring_q > 0 && (uint32_t)s_evtq_ring_q == queue_id);
++}
++
++void sys_event_ring_note(uint32_t queue_id, uint32_t kind, uint32_t tid,
++                         uint32_t rc, uint64_t a, uint64_t b)
++{
++    if (!evtq_ring_on(queue_id)) return;
++    if (s_evtq_ring_q == 2000) {
++        uint64_t* c = s_evtq_cnt[queue_id].n;
++        int k;
++        switch (kind) {
++        case 1: k = rc == 0 ? EVTQ_PUSH_OK : EVTQ_PUSH_FAIL; break;
++        case 4: k = rc == 0 ? EVTQ_SPU_OK : EVTQ_SPU_FAIL; break;
++        case 5: k = EVTQ_SPU_NODATA; break;
++        case 2:
++            if (a && evtq_be32((uint32_t)a + 0xC) == queue_id) s_evtq_q_struct[queue_id] = (uint32_t)a;
++            s_evtq_wait_q[tid & 63] = queue_id;
++            __atomic_store_n(&s_evtq_wait_since[tid & 63], evtq_ring_now(), __ATOMIC_RELEASE);
++            k = EVTQ_RECV_BEGIN; break;
++        case 3:
++            __atomic_store_n(&s_evtq_wait_since[tid & 63], 0, __ATOMIC_RELEASE);
++            k = EVTQ_RECV_END; break;
++        default: return;
++        }
++        __atomic_fetch_add(&c[k], 1, __ATOMIC_RELAXED);
++        return;
++    }
++    if (kind == 2 && a && evtq_be32((uint32_t)a + 0xC) == queue_id) s_evtq_q_struct[queue_id] = (uint32_t)a;
++    const uint32_t i = __atomic_fetch_add(&s_evtq_ring_pos[queue_id], 1, __ATOMIC_ACQ_REL);
++    evtq_ring_rec* r = &s_evtq_ring[queue_id][i % EVTQ_RING_N];
++    r->ns = evtq_ring_now(); r->kind = kind; r->tid = tid; r->rc = rc;
++    r->a = a; r->b = b; r->word = evtq_sem_word(s_evtq_q_struct[queue_id]);
++    if (kind == 2) { s_evtq_wait_q[tid & 63] = queue_id;
++                     __atomic_store_n(&s_evtq_wait_since[tid & 63], r->ns, __ATOMIC_RELEASE); }
++    if (kind == 3) __atomic_store_n(&s_evtq_wait_since[tid & 63], 0, __ATOMIC_RELEASE);
++}
++
+ /* Table lock for allocation */
+ #ifdef _WIN32
+ static CRITICAL_SECTION s_evt_table_lock;
+@@ -520,7 +754,18 @@ int64_t sys_event_queue_receive(ppu_context* ctx)
+ #endif
+         return (int64_t)(int32_t)CELL_ESRCH;
+     }
++    if (s_evtq_ring_q != 0)
++        sys_event_ring_note(queue_id, 2, (uint32_t)ctx->thread_id, 0, (uint32_t)ctx->gpr[31], (uint32_t)ctx->lr);
+     const int64_t rc = event_queue_receive_pinned(ctx, q, queue_id, event_addr, timeout_us);
++    if (s_evtq_ring_q != 0) {
++        uint64_t src = 0, d1 = 0;
++        if (rc == 0 && event_addr && vm_base) {
++            memcpy(&src, vm_base + event_addr, 8);
++            memcpy(&d1, vm_base + event_addr + 8, 8);
++        }
++        sys_event_ring_note(queue_id, 3, (uint32_t)ctx->thread_id, (uint32_t)rc,
++                            __builtin_bswap64(src), __builtin_bswap64(d1));
++    }
+     event_queue_end(queue_id);
+     return rc;
+ }
+@@ -955,7 +1200,19 @@ int64_t sys_event_queue_drain(ppu_context* ctx)
+  * ========================================================================= */
+ 
+ /* Helper to enqueue an event into a queue */
++static int event_queue_push_raw(sys_event_queue_info* q, const sys_event_t* evt);
+ static int event_queue_push(sys_event_queue_info* q, const sys_event_t* evt)
++{
++    const int rc = event_queue_push_raw(q, evt);
++    if (s_evtq_ring_q != 0) {
++        extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;
++        sys_event_ring_note((uint32_t)(q - g_sys_event_queues) + 1u, 1,
++                            g_active_ctx ? (uint32_t)g_active_ctx->thread_id : 0xFFu,
++                            (uint32_t)rc, evt->source, evt->data1);
++    }
++    return rc;
++}
++static int event_queue_push_raw(sys_event_queue_info* q, const sys_event_t* evt)
+ {
+     { const int qi = (int)(q - g_sys_event_queues);
+       if (qi >= 0 && qi < SYS_EVENT_QUEUE_MAX) { s_last_evt[qi] = *evt; s_have_last_evt[qi] = 1; } }
 diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
 index a5cdd430..d67da4ef 100644
 --- a/runtime/syscalls/sys_fs.c

@@ -34,9 +34,8 @@ the layout, tools, launcher and toolkit patch of the author's
 > [!WARNING]
 > **Early alpha, not played from start to finish.** The game runs from boot
 > through the prologue and into chapter 1's fort battle, only on Apple
-> silicon macOS. A rare freeze in the middle of a battle can still stop a
-> session (see [Known problems](#known-problems)). The rest of the game has
-> not been played yet. What is missing is in [ROADMAP.md](ROADMAP.md).
+> silicon macOS. The rest of the game has not been played yet. What is
+> missing is in [ROADMAP.md](ROADMAP.md).
 
 > **This repository contains no game data, no firmware, no Sony keys and
 > nothing translated from them.** Everyone generates all of that locally from
@@ -54,7 +53,7 @@ the layout, tools, launcher and toolkit patch of the author's
 | Back to the menu with CHAPTER SELECT unlocked, chapter 1 and its fort battle | ✅ in probes |
 | Sound (FMOD Ex's SPU mixer), audio restarts between levels | ✅ |
 | Performance | ✅ 59.73–59.78 fps mean over 210 s in clean courtyard probes, no frame over 33 ms; sustained 60 in the heaviest fight is still to confirm ([protocol](docs/performance.md)) |
-| Mid-battle freeze | ⚠️ about 1 run in 40 on the current build; being hunted ([ROADMAP](ROADMAP.md)) |
+| Mid-battle freeze | ✅ fixed on 2026-12-02: 2 in 20 fort-battle runs before, 0 in 42 after ([ROADMAP](ROADMAP.md)) |
 | Keyboard and mouse (a melee layout, mouse camera, remappable) | ✅ |
 | Controller (DualSense, DualShock 4 and Xbox through SDL), rumble | 🧪 in the toolkit, a full pad session is still to do |
 | In-game menu (F1 / Cmd+, / L3+R3): picture, audio, controls, performance HUD | 🧪 in the toolkit, not yet checked on this game |
@@ -135,11 +134,6 @@ controls (live remapping), a performance HUD (fps, frame time, CPU/GPU) and
 
 ## Known problems
 
-- **A rare freeze in the middle of a battle.** The main thread falls asleep
-  in the job manager's semaphore and nothing wakes it: the frame stops while
-  the sound goes on. Seen in about 1 run in 40 on the current build, always
-  in chapter 1. The evidence and what has been ruled out are in
-  [ROADMAP.md](ROADMAP.md) and [docs/performance.md](docs/performance.md).
 - **Brief hitches** reported in manual fort combat, not yet isolated from
   the automated probe that ran at the same time.
 - The first time the game shows a new effect its shaders are translated,
@@ -150,9 +144,6 @@ controls (live remapping), a performance HUD (fps, frame time, CPU/GPU) and
 
 What is being worked on now (details in [ROADMAP.md](ROADMAP.md)):
 
-- **The mid-battle freeze:** catching it with the event-queue trace
-  (`PS3_EVTQ_RING`) to tell whether the SPU's "job done" wake-up is sent and
-  lost or never sent.
 - **Chapter 1 through, then the rest of the story:** checkpoints,
   transitions, audio restarts; new SPU modules lifted as they appear.
 - **Sustained 60 fps** in the heaviest courtyard fight, measured with the

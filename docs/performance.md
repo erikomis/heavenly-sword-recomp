@@ -132,9 +132,18 @@ this port's recent changes (before worker QoS, before stage reuse):
 The freeze predates the QoS, FIFO-poll and stage-reuse changes; roughly three
 of the chapter 1 probes froze. A hung run must be discarded and repeated, and
 A/B comparisons must say which runs froze. The `codex_vmx60_b1` freeze is the
-"disturbance" that disqualified the older A1/B1 runs above. Diagnosing it is a
-roadmap item of its own: the all-zero line means whatever PPU thread feeds the
-job system stopped without tearing the module down first.
+"disturbance" that disqualified the older A1/B1 runs above.
+
+Found and fixed on 2026-12-02. The line at `0x1038ED80` is the Havok task's
+job-buffer slot bitmap; at `0x1A2DC` a task with no free slot sends the PPU
+refill thread one request and then only waits. When other tasks took that
+refill first, it waited on an empty bitmap for good, the completion the main
+thread waited for was never posted, and every other task went idle (the
+all-zero work semaphore at `0x1BC02F80`). `tools/spu_patches.py` makes the
+task ask again; [ROADMAP.md](../ROADMAP.md) has the evidence. Fort-battle
+probes froze in 2 of 20 runs before it and in none of 42 after, so runs from
+before the fix still need the check above; runs after it may still be
+checked the same way, since a much rarer freeze is not ruled out.
 
 ## Repeating the protocol
 

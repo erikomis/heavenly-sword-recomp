@@ -5,7 +5,7 @@
 Status of the native Heavenly Sword (`BCUS98132`, disc v01.00) port to
 macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 
-## Status at a glance (2026-11-30)
+## Status at a glance (2026-12-02)
 
 - **Runs:** boot, logos, the game data install, the title screen, the main
   menu and its attract video, the whole prologue (opening cinematic, first
@@ -15,8 +15,8 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 - **Speed:** 59.73–59.78 fps mean over 210 s in clean courtyard probes, no
   frame over 33 ms (menus and FMV at the game's 30). Sustained 60 in the
   heaviest fight is still to confirm ([protocol](docs/performance.md)).
-- **The one known blocker:** a rare mid-battle freeze, about 1 run in 40 on
-  the current build (below).
+- **The mid-battle freeze:** found and fixed on 2026-12-02 (below): 2 in 20
+  fort-battle runs before, none in 42 since.
 - **App:** the launcher (from the Afro Samurai port) and a RecompLauncher
   entry landed on 2026-11-30; the first release, v0.1.0, on 2026-12-01.
 - **Not yet:** chapter 1 played through, the rest of the story, a full
@@ -28,32 +28,29 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 
 ### Blockers
 
-- [ ] **The mid-battle freeze.** The frame stops while the sound goes on.
-      What is proven so far:
-  - The main PPU thread sleeps in the job manager's lightweight semaphore
-    (`func_00E24108` → `func_00B6FD7C` → `sys_event_queue_receive`), the
-    "PPU idle" semaphore at `[jobmgr+0x4C]`, on queue 5 or 6. It is posted by
-    the PPU job manager after it lowers its waiting count, and from the SPU
-    side by the job modules' semaphore post (`spu_0000` `0x1C298`, which
-    sends its wake-up through `0x24A50`).
-  - At the freeze every Havok SPU task is idle: four wait on the empty work
-    semaphore (`[jobmgr+0x54]`, queue 7, posted only by the main thread),
-    the others in their slot-bitmap loops. All the work was taken, yet the
-    main thread still waits for something: a completion or its wake-up was
-    lost.
-  - Ruled out: a lost update between the PPU's `stwcx` and the SPU's
-    `PUTLLC` (the reservation bitmap never clears, `PUTLLC` compares the whole
-    line under the lock-line lock); the task pool on its own (an older run
-    without the pool froze too); a stale word in the SPU's inbound mailbox
-    making `0x24A50` skip the send (an `[HSDBG send-skip]` trace never fired
-    in 10 runs, and every task starts with a fresh context).
-  - Rate: 1 freeze in the first 13 runs on the current source, then 0 in 35
-    runs with the full event-queue trace on (`PS3_EVTQ_RING=all`). Either the
-    trace (a timestamp and atomics on every push and receive) closes the
-    race window, or the freeze is rarer than it looked.
-  - Next: hunt with the trace off (or a counters-only variant that costs no
-    clock read) to see whether the freeze comes back, then read at the
-    freeze whether the SPU's wake-up for that semaphore was ever sent.
+- [x] **The mid-battle freeze** (2026-12-02). The frame stopped while the
+      sound went on: the main PPU thread slept on the job manager's "PPU
+      idle" semaphore for a completion that never came, because one Havok
+      task (`spu_0000`) waited for good for a free job-buffer slot.
+  - The cause: the slot allocator (`0x1A2DC`) sends the PPU refill thread
+    one request when the slot bitmap is empty, then only waits for the
+    bitmap to change. When other tasks took that refill first, the requester
+    woke to an empty bitmap with its one request spent. Two freezes caught
+    with counters only (`PS3_EVTQ_RING=watch`) showed it: every SPU wake-up
+    sent had been received, the refill thread slept with nothing pending,
+    and the task waited on a bitmap with no free slot and no refill under
+    way. The bitmap does not leak: in normal play its free count swings
+    from 0 to 13.
+  - The fix (`tools/spu_patches.py`, applied to the lifted code after the
+    SPU lift) asks again when the task wakes to that empty bitmap, at most
+    every 2 ms; `HS_SLOT_REREQ=0` turns it off. Some of the extra requests
+    find the refill queue full (142 in 30 runs); the next one goes 2 ms
+    later. Besides these requests, the queue carries only the PPU's stop
+    message to the refill thread at a level change, and none of those
+    failed.
+  - Seven-minute fort-battle probes: 2 freezes in 20 runs before, 0 in 42
+    after. That rules out the old rate, not a much rarer one; a long played
+    session is the next check.
 - [ ] **Play chapter 1 through** and validate its checkpoints, transitions
       and audio restarts beyond the fort battle probes.
 - [ ] **The rest of the story:** the chapters bring no SPU module of their
@@ -223,8 +220,10 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 - [x] `tools/fliprate.py` and `tools/frametimes.py` for honest fps numbers;
       [the chapter 1 measurement protocol](docs/performance.md).
 - [x] `PS3_EVTQ_RING`: a per-queue ring of the last event pushes, receives
-      and SPU sends, dumped when a receive blocks for more than 4 s (the
-      freeze hunt).
+      and SPU sends, dumped when a receive blocks for more than 4 s; `watch`
+      keeps counters only and also lists every SPU reservation holder. With
+      `PS3_WATCH_WORD` (one guest word sampled over a run), the tools that
+      found the freeze.
 - [x] [`AGENTS.md`](AGENTS.md): the operating manual for anyone (or any
       agent) working here.
 
