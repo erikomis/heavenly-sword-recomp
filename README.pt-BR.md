@@ -236,7 +236,11 @@ teclado, botões do mouse, mouse e controle).
 As chaves de ambiente que este jogo quer ligadas vêm ligadas por padrão no
 `port/main.cpp` (`hs_defaults()`: o tamanho real da memória de usuário do
 console, a PPU rodando um quadro à frente, inglês a menos que o `PS3_LANG`
-diga outra coisa...). As chaves de imagem e de controle (`PS3_RES_SCALE`,
+diga outra coisa...). `PS3_ASPECT=21:9|32:9` desenha uma imagem mais larga:
+as câmeras veem mais dos lados na mesma altura e o HUD fica em 16:9 no meio.
+A 21:9 não custou fps mensurável na batalha do forte (ainda em verificação
+em janela e a 32:9, veja o [ROADMAP](ROADMAP.pt-BR.md)).
+As chaves de imagem e de controle (`PS3_RES_SCALE`,
 `PS3_UPSCALE=metalfx`, `PS3_AA=fxaa|smaa`, `PS3_SHARPEN`, `PS3_ANISO`,
 `PS3_WINDOW_MODE`, `PS3_VSYNC`, `PS3_FRAMEGEN`, `PS3RECOMP_METAL_FPS`...) são
 as que o app define.

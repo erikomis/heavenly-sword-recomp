@@ -136,8 +136,38 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
 ### Gráficos e resolução
 
-- [ ] Ultrawide (21:9 / 32:9): o `PS3_ASPECT` do toolkit do port do inFAMOUS
-      2 ainda não está neste patch do toolkit.
+- [ ] Ultrawide (21:9 / 32:9), `PS3_ASPECT` (2026-12-04, até agora sem
+      janela).
+  - A metade do toolkit veio do fork do inFAMOUS 1: todo alvo do motor fica
+    `proporção / (16/9)` vezes mais largo (1680x720 a 21:9), viewports,
+    scissors, WPOS e os amostradores de leitura escalam x e y separados, e a
+    apresentação mostra a imagem larga. Os desenhos depois da composição
+    final do jogo no buffer da tela (FP `ac2a6b7cf0fa8b68`, achado com
+    `PS3RECOMP_ENG_HUDLOG`; o port define `PS3_ASPECT_HUD_AFTER`) são o HUD
+    e ficam em 16:9 no meio.
+  - A metade do jogo é hor+ (o campo de visão vertical mantido). A projeção
+    da vista principal tira a proporção do alvo de renderização, largura
+    sobre altura, na `func_00732378` (`0x0073241C`); um gancho na tradução
+    (`tools/hs_aspect_hook.py`, preso com o `lift_hooks.py` do toolkit)
+    alarga esse quociente quando ele é 16:9. O frustum de descarte e as
+    constantes de shader vêm do mesmo valor. Os testes de "está na tela"
+    calculam `x * 16 / 9 * y` com um 16,0 cada, de um slot próprio da TOC;
+    o `port/aspect.cpp` grava `9 * proporção` em cinco deles e a proporção
+    no único lugar em que ela vem pronta, depois de conferir os bytes de
+    cada slot. Os três slots de enquadramento da câmera ficam em 16,0.
+  - Batalha do forte a 21:9, sem janela: mais dos dois lados na mesma
+    altura, nada esticado, o HUD redondo e onde fica em 16:9. No menu de
+    pausa o fundo 3D se alarga e o menu fica em 16:9, mas o véu escuro dele
+    também, então as laterais ficam mais claras que o meio.
+  - Custo em fps: nenhum que dê para medir neste Mac. Batalha do forte, o
+    save de benchmark, ftrace de 300 a 510 s, os dois alternados: 16:9 a
+    57,76 e 58,87 fps (63 e 65 quadros acima de 25 ms), 21:9 a 58,91 e
+    59,79 (22 e 8). Cada rodada saiu mais rápida que a anterior, então
+    leia 21:9 como empatado com 16:9 aqui, não mais rápido. A batalha
+    roda perto do teto de 59,94 Hz, então os 31% de pixels a mais não
+    apareceram; uma GPU mais lenta pode sentir.
+  - O launcher tem a opção (Nativo, 21:9, 32:9; experimental).
+  - Falta: uma sessão em janela e 32:9.
 - [ ] Ícones de botão que acompanham o controle (Xbox, teclado), como nos
       ports do Afro Samurai e do inFAMOUS 2; precisa achar as texturas dos
       avisos deste jogo.

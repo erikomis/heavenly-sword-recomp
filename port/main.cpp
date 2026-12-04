@@ -77,6 +77,7 @@ static int quit_signal_take(void);   /* SIGINT/SIGTERM asked to quit (below) */
  * -----------------------------------------------------------------------*/
 extern "C" {
 uint32_t ppu_load_elf(const char* path);      /* ELF -> guest RAM, returns entry OPD */
+extern "C" void hs_apply_aspect(void);       /* aspect.cpp: PS3_ASPECT (hor+) */
 void     ppu_recomp_register(void);           /* generated: lifted table -> address map */
 void     ppu_hle_init(void);                  /* firmware import NID -> HLE handler */
 void     ppu_sysprx_register(void);           /* boot-critical CRT (sys_initialize_tls, ...) */
@@ -537,6 +538,12 @@ static void hs_defaults(void)
      *     small-object arenas exhausted during the ch0 load (black screen
      *     after the prologue's first battle). */
     setenv("PS3_MEM_TRUTH", "1", 0);
+    /* PS3_ASPECT_HUD_AFTER  under PS3_ASPECT (ultrawide), the draws after the
+     *     game's final composite into the display buffer (FP ac2a6b7cf0fa8b68,
+     *     found with PS3RECOMP_ENG_HUDLOG in the fort battle, 2026-12-04) are
+     *     its HUD and keep 16:9 in the middle. Read only when PS3_ASPECT asks
+     *     for something wider. */
+    setenv("PS3_ASPECT_HUD_AFTER", "ac2a6b7cf0fa8b68", 0);
     /* GCM_WAITFLIP_PPU=2  cellGcmSetWaitFlip lets the PPU run one frame ahead
      *     (still at most one frame per vblank), as on the console, where the
      *     wait is a command for the RSX and not a stall of the PPU. Waiting
@@ -625,6 +632,8 @@ int main(int argc, char** argv)
         fprintf(stderr, "ERROR: could not load %s\n", argv[1]);
         return 1;
     }
+
+    hs_apply_aspect();    /* aspect.cpp: PS3_ASPECT, the on-screen tests' 16:9 */
 
     derive_vfs_root(argv[1]);
     printf("[boot] VFS root: %s\n", ppu_vfs_root);

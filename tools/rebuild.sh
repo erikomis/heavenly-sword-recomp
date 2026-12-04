@@ -63,7 +63,11 @@ for s in $steps; do
         "$PY" "$PS3RECOMP_DIR/tools/ppu_lifter.py" "$E" "${jobs[@]}" --chunks "$CHUNKS" \
             --functions "$HS_ANALYSIS/EBOOT.functions.aug.json" \
             --hle-stubs "$HS_ANALYSIS/EBOOT.imports.json" \
-            --output "$HS_RECOMP" ;;
+            --output "$HS_RECOMP"
+        # Port hooks in the lifted PPU code, each pinned to the body it edits
+        # (the toolkit's tools/lift_hooks.py); tools/hs_aspect_hook.py: PS3_ASPECT.
+        PYTHONPATH="$here" "$PY" "$PS3RECOMP_DIR/tools/lift_hooks.py" apply "$HS_RECOMP" \
+            --hook hs_aspect_hook ;;
     spu)
         say "spu"
         "$PY" "$PS3RECOMP_DIR/tools/extract_spu_images.py" "$E" -o "$HS_ANALYSIS/spu"

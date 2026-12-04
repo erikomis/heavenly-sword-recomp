@@ -126,8 +126,37 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 
 ### Graphics and resolution
 
-- [ ] Ultrawide (21:9 / 32:9): the toolkit's `PS3_ASPECT` from the inFAMOUS 2
-      port is not in this toolkit patch yet.
+- [ ] Ultrawide (21:9 / 32:9), `PS3_ASPECT` (2026-12-04, headless so far).
+  - The toolkit half came from the inFAMOUS 1 fork: every engine target is
+    `aspect / (16/9)` times wider (1680x720 at 21:9), viewports, scissors,
+    WPOS and the readback samplers scale x and y apart, and the present
+    shows the wide image. The draws after the game's final composite into
+    the display buffer (FP `ac2a6b7cf0fa8b68`, found with
+    `PS3RECOMP_ENG_HUDLOG`; the port sets `PS3_ASPECT_HUD_AFTER`) are its
+    HUD and keep 16:9 in the middle.
+  - The game half is hor+ (the vertical field of view kept). The main
+    view's projection takes its aspect from the render target, width over
+    height, in `func_00732378` (`0x0073241C`); a lift hook
+    (`tools/hs_aspect_hook.py`, pinned with the toolkit's `lift_hooks.py`)
+    widens that quotient when it is 16:9. Its culling frustum and shader
+    constants follow from the same value. The on-screen tests compute
+    `x * 16 / 9 * y` with a 16.0 each from its own TOC slot;
+    `port/aspect.cpp` writes `9 * aspect` into five of them and the aspect
+    into the one place it is folded, after checking every slot's bytes. The
+    three camera-framing slots stay at 16.0.
+  - Fort battle at 21:9, headless: more to both sides at the same height,
+    no stretching, the HUD round and where it is at 16:9. In the pause menu
+    the 3D background widens and the menu stays 16:9, but so does its dark
+    veil, so the sides look brighter than the middle.
+  - Cost in fps: none measurable on this Mac. Fort battle, the benchmark
+    save, ftrace over 300-510 s, the two alternating: 16:9 at 57.76 and
+    58.87 fps (63 and 65 frames over 25 ms), 21:9 at 58.91 and 59.79
+    (22 and 8). Every run was faster than the one before it, so take
+    21:9 as level with 16:9 here, not faster. The battle runs close to
+    the 59.94 Hz cap, so the 31% more pixels did not show; a slower GPU
+    may see them.
+  - The launcher has the setting (Native, 21:9, 32:9; experimental).
+  - Left: a windowed session and 32:9.
 - [ ] Button prompts that follow the controller (Xbox, keyboard), as the
       Afro Samurai and inFAMOUS 2 ports do; needs this game's prompt
       textures found.

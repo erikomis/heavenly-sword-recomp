@@ -227,6 +227,10 @@ mouse buttons, mouse and controller sections).
 Environment switches this title wants on are set by default in
 `port/main.cpp` (`hs_defaults()`: the console's real user-memory size, the
 PPU running one frame ahead, English unless `PS3_LANG` says otherwise...).
+`PS3_ASPECT=21:9|32:9` renders a wider picture: the cameras see more to the
+sides at the same height and the HUD stays 16:9 in the middle. At 21:9 it
+cost no measurable fps in the fort battle (still being checked in a window
+and at 32:9, see the [ROADMAP](ROADMAP.md)).
 The picture and input switches (`PS3_RES_SCALE`, `PS3_UPSCALE=metalfx`,
 `PS3_AA=fxaa|smaa`, `PS3_SHARPEN`, `PS3_ANISO`, `PS3_WINDOW_MODE`,
 `PS3_VSYNC`, `PS3_FRAMEGEN`, `PS3RECOMP_METAL_FPS`...) are the ones the app
