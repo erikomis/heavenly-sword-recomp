@@ -32,7 +32,18 @@ import sys
 # sleeps on the job manager's idle semaphore, and the battle freezes (two
 # caught 2026-12-01, docs/performance.md). The fix asks again when the task
 # wakes to a word that is exactly 0 -- no free slot and no refill under way
-# -- at most once every 2 ms per host thread. HS_SLOT_REREQ=0 turns it off.
+# -- and the toolkit's spurs_port_request_lost() says the request cannot
+# still arrive: the refill queue (SPURS port 10) is empty, its thread sleeps
+# in its receive, and the word in main memory still reads 0.
+# HS_SLOT_REREQ=0 turns it off.
+#
+# The first version asked again on any such wake, at most every 2 ms per
+# host thread. Most of those wakes come while the request is still queued or
+# being served, so it sent many needless requests and cost the fort battle
+# about 0.7 fps (2026-12-03: 59.75-59.92 off, 58.88-59.81 on) and some
+# frames over 33 ms. The stuck task wakes only once after its refill is
+# taken, so a timeout cannot replace the check: it has to decide on that
+# wake.
 # ---------------------------------------------------------------------------
 SLOT_REREQ_OLD = """        ctx->gpr[2] = spu_shli(ctx->gpr[86], 2);
         if (ctx->gpr[18]._u32[0] == 0) { SPU_DIRECT(ctx, 0x1A658, spu_0000_at_00FB6900_spu_func_0001A658); }
@@ -40,6 +51,26 @@ SLOT_REREQ_OLD = """        ctx->gpr[2] = spu_shli(ctx->gpr[86], 2);
 }"""
 
 SLOT_REREQ_NEW = """        ctx->gpr[2] = spu_shli(ctx->gpr[86], 2);
+        /* tools/spu_patches.py slot_rereq: a refill request whose slots other
+         * tasks took is asked for again (HS_SLOT_REREQ=0: the lifted code as is). */
+        { static int s_rr = -1;
+          if (s_rr < 0) { const char* e = getenv("HS_SLOT_REREQ"); s_rr = !(e && e[0] == '0'); }
+          if (s_rr && ctx->gpr[18]._u32[0] != 0 && spu_ls_read32(ctx, ctx->gpr[80]._u32[0]) == 0) {
+              extern int spurs_port_request_lost(uint32_t port, uint32_t ea, uint32_t expect);
+              if (spurs_port_request_lost(10u, ctx->gpr[81]._u32[0], 0u)) {   /* 0x1A658 sends on port 10 */
+                  ctx->gpr[18]._u32[0] = 0;
+                  static unsigned long s_n;
+                  if (getenv("HS_SLOT_REREQ_LOG") && ++s_n <= 40)
+                      fprintf(stderr, "[slot-rereq] #%lu line 0x%08X r86=0x%X\\n", s_n,
+                              ctx->gpr[81]._u32[0], ctx->gpr[86]._u32[0]);
+              } } }
+        if (ctx->gpr[18]._u32[0] == 0) { SPU_DIRECT(ctx, 0x1A658, spu_0000_at_00FB6900_spu_func_0001A658); }
+        { SPU_DIRECT(ctx, 0x1A3B0, spu_0000_at_00FB6900_spu_func_0001A3B0); }
+}"""
+
+# What the first version of the fix wrote (2026-12-02): a tree patched by it
+# is moved to the current one instead of failing for a missing block.
+SLOT_REREQ_V1 = """        ctx->gpr[2] = spu_shli(ctx->gpr[86], 2);
         /* tools/spu_patches.py slot_rereq: a refill request taken by other
          * tasks is asked for again (HS_SLOT_REREQ=0: the lifted code as is). */
         { static int s_rr = -1;
@@ -59,14 +90,15 @@ SLOT_REREQ_NEW = """        ctx->gpr[2] = spu_shli(ctx->gpr[86], 2);
 }"""
 
 PATCHES = [
-    # (name, image directory, file, old block, new block)
-    ("slot_rereq", "spu_0000_at_00FB6900", "spu_recomp.c", SLOT_REREQ_OLD, SLOT_REREQ_NEW),
+    # (name, image directory, file, old block, new block, earlier new blocks)
+    ("slot_rereq", "spu_0000_at_00FB6900", "spu_recomp.c", SLOT_REREQ_OLD, SLOT_REREQ_NEW,
+     (SLOT_REREQ_V1,)),
 ]
 
 
 def apply(root: str, check: bool) -> int:
     bad = 0
-    for name, image, fname, old, new in PATCHES:
+    for name, image, fname, old, new, earlier in PATCHES:
         path = os.path.join(root, image, fname)
         if not os.path.exists(path):
             print(f"[spu_patches] {name}: {path} missing (lift that image first)", file=sys.stderr)
@@ -78,6 +110,11 @@ def apply(root: str, check: bool) -> int:
             print(f"[spu_patches] {name}: already applied")
             continue
         n = text.count(old)
+        if n == 0:                       # patched by an earlier version of the fix
+            for prev in earlier:
+                if text.count(prev) == 1:
+                    old, n = prev, 1
+                    break
         if n != 1:
             print(f"[spu_patches] {name}: the lifted block occurs {n} times in {path}, expected once;"
                   " the lifter's output changed, so look at the fix again", file=sys.stderr)

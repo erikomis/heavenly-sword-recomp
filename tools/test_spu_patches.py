@@ -10,7 +10,7 @@ import spu_patches
 
 class SpuPatchTests(unittest.TestCase):
     def tree(self, folder, body):
-        for name, image, fname, old, new in spu_patches.PATCHES:
+        for name, image, fname, old, new, earlier in spu_patches.PATCHES:
             d = Path(folder) / image
             d.mkdir(parents=True, exist_ok=True)
             (d / fname).write_text(body(old))
@@ -23,7 +23,7 @@ class SpuPatchTests(unittest.TestCase):
         return rc, out.getvalue(), err.getvalue()
 
     def text(self, folder):
-        name, image, fname, old, new = spu_patches.PATCHES[0]
+        name, image, fname, old, new, earlier = spu_patches.PATCHES[0]
         return (Path(folder) / image / fname).read_text()
 
     def test_applies_once_and_is_idempotent(self):
@@ -64,11 +64,24 @@ class SpuPatchTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("missing", err)
 
+    def test_upgrades_a_tree_patched_by_an_earlier_version(self):
+        earlier = spu_patches.PATCHES[0][5][0]
+        with tempfile.TemporaryDirectory() as folder:
+            self.tree(folder, lambda old: "/* before */\n" + earlier + "\n/* after */\n")
+            rc, out, err = self.run_patches(folder)
+            self.assertEqual(rc, 0, err)
+            self.assertIn("applied", out)
+            patched = self.text(folder)
+            self.assertIn("spurs_port_request_lost", patched)
+            self.assertNotIn("cntvct_el0", patched)
+            self.assertIn("/* before */", patched)
+
     def test_fix_is_on_unless_disabled(self):
         new = spu_patches.PATCHES[0][4]
         self.assertIn('HS_SLOT_REREQ', new)
         self.assertIn("e[0] == '0'", new)        # only HS_SLOT_REREQ=0 turns it off
-        self.assertIn("48000u", new)            # 2 ms at the 24 MHz counter
+        self.assertIn("spurs_port_request_lost(10u", new)   # asks only when lost
+        self.assertNotIn("cntvct_el0", new)                  # no blind timer
 
 
 if __name__ == "__main__":

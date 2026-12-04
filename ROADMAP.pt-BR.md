@@ -47,14 +47,27 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
     jogo normal a contagem de slots livres oscila de 0 a 13.
   - A correção (`tools/spu_patches.py`, aplicada ao código traduzido depois
     da tradução das SPUs) pede de novo quando a task acorda com esse bitmap
-    vazio, no máximo a cada 2 ms; `HS_SLOT_REREQ=0` a desliga. Alguns dos
-    pedidos a mais encontram a fila de reposição cheia (142 em 30
-    execuções); o próximo sai 2 ms depois. Além desses pedidos, a fila só
-    leva a mensagem da PPU que encerra a thread de reposição numa troca de
-    fase, e nenhuma dessas falhou.
+    vazio e o pedido dela de fato se perdeu: nada pendente na fila de
+    reposição, a thread de reposição dormindo nela e a palavra de slots
+    ainda zerada (`spurs_port_request_lost` no toolkit). `HS_SLOT_REREQ=0`
+    a desliga. Além desses pedidos, a fila só leva a mensagem da PPU que
+    encerra a thread de reposição numa troca de fase.
+  - A primeira versão (2026-12-02) pedia de novo no máximo a cada 2 ms em
+    qualquer despertar vazio, sem verificar. Custava cerca de 0,7 fps na
+    batalha do forte, e os pedidos a mais encontraram a fila cheia 142 vezes
+    em 30 execuções. A versão com verificação (2026-12-03) pede de novo de
+    2 a 19 vezes por execução de 540 s e custa cerca de 0,45 fps
+    (59,23/59,24/59,47 contra 59,69/59,94/59,78 em três pares, 300–510 s).
+    A espera em BUSY soma 113 ms por execução, então a diferença não vem
+    da verificação; parte dela pode ser que as execuções sem a correção que
+    chegam ao fim são as em que a corrida não aconteceu.
+  - Sem a correção, a task presa não dorme: acorda a cada escrita na linha
+    e girou umas 420 mil vezes por segundo depois que a imagem parou (um
+    build só de observação, 2026-12-03).
   - Probes de sete minutos na batalha do forte: 2 travamentos em 20
-    execuções antes, 0 em 42 depois. Isso descarta a frequência antiga, não
-    uma muito mais rara; o próximo teste é uma sessão longa jogada.
+    execuções antes, 0 em 42 com a primeira versão e 0 em 30 com a
+    verificada. Isso descarta a frequência antiga, não uma muito mais rara;
+    o próximo teste é uma sessão longa jogada.
 - [ ] **Jogar o capítulo 1 até o fim** e validar os checkpoints, as
       transições e os reinícios do áudio além das probes da batalha do
       forte.
@@ -79,7 +92,12 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       cena sozinha, sem frame dumps, e olhar os piores intervalos de
       apresentação com `tools/frametimes.py --worst 10 --stall-ms 50`; o
       relato original coincidiu com uma probe automática e usou leitura da
-      GPU, então não isola a causa.
+      GPU, então não isola a causa. Sem janela (2026-12-03): execuções sem a
+      correção do travamento não têm nenhuma apresentação acima de 33 ms em
+      300–510 s, e o cache de shaders foi descartado; com a correção, cada
+      execução mostra uma rajada de cerca de um segundo de quadros de
+      60–490 ms que não coincide com nenhum pedido refeito. Falta rodar a
+      mesma cena em janela.
 - [ ] Corrigir o script automático de navegação entre capítulos e confirmar
       o gameplay pela imagem antes de medir: na probe antiga `ch1fps` os
       dumps mostravam o menu CHAPTER SELECT, então a taxa dela não serve de

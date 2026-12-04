@@ -141,9 +141,17 @@ refill first, it waited on an empty bitmap for good, the completion the main
 thread waited for was never posted, and every other task went idle (the
 all-zero work semaphore at `0x1BC02F80`). `tools/spu_patches.py` makes the
 task ask again; [ROADMAP.md](../ROADMAP.md) has the evidence. Fort-battle
-probes froze in 2 of 20 runs before it and in none of 42 after, so runs from
-before the fix still need the check above; runs after it may still be
-checked the same way, since a much rarer freeze is not ruled out.
+probes froze in 2 of 20 runs before it and in none of 72 after (42 with the
+first version, 30 with the checked one), so runs from before the fix still
+need the check above; runs after it may still be checked the same way, since
+a much rarer freeze is not ruled out.
+
+The fix is not free. In 300–510 s of the fort battle the checked version
+(2026-12-03) measured 59.23, 59.24 and 59.47 fps against 59.69, 59.94 and
+59.78 with `HS_SLOT_REREQ=0`, and each run with it showed one burst of about
+a second of 60–490 ms frames; the first, unchecked version cost about 0.7 fps.
+Compare runs only with the same `HS_SLOT_REREQ` setting, and count a run
+without the fix only if it did not freeze.
 
 ## Repeating the protocol
 

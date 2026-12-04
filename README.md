@@ -53,7 +53,7 @@ the layout, tools, launcher and toolkit patch of the author's
 | Back to the menu with CHAPTER SELECT unlocked, chapter 1 and its fort battle | ✅ in probes |
 | Sound (FMOD Ex's SPU mixer), audio restarts between levels | ✅ |
 | Performance | ✅ 59.73–59.78 fps mean over 210 s in clean courtyard probes, no frame over 33 ms; sustained 60 in the heaviest fight is still to confirm ([protocol](docs/performance.md)) |
-| Mid-battle freeze | ✅ fixed on 2026-12-02: 2 in 20 fort-battle runs before, 0 in 42 after ([ROADMAP](ROADMAP.md)) |
+| Mid-battle freeze | ✅ fixed on 2026-12-02: 2 in 20 fort-battle runs before, 0 in 72 after (42 with the first version, 30 with the checked one, 2026-12-03); costs about 0.45 fps ([ROADMAP](ROADMAP.md)) |
 | Keyboard and mouse (a melee layout, mouse camera, remappable) | ✅ |
 | Controller (DualSense, DualShock 4 and Xbox through SDL), rumble | 🧪 in the toolkit, a full pad session is still to do |
 | In-game menu (F1 / Cmd+, / L3+R3): picture, audio, controls, performance HUD | 🧪 in the toolkit, not yet checked on this game |

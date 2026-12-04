@@ -3924,10 +3924,117 @@ index 2ab88b8e..ee6dfe21 100644
  /* cellAudioOutConfigure(audioOut, config, option, waitForEvent) -- set the
   * audio output mode. We accept any config and report success (request id 0);
 diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
-index 1d3c7272..e68ac79c 100644
+index 1d3c7272..574e6a98 100644
 --- a/libs/spurs/cellSpurs.c
 +++ b/libs/spurs/cellSpurs.c
-@@ -1299,7 +1299,7 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
+@@ -16,6 +16,7 @@
+ #include "spu_coherency.h"  /* spu_coh_watch: the request-line store wake */
+ #include "spurs_taskset.h"  /* REAL BE CellSpursTaskset layout builders (fork Option-B) */
+ #include "../../runtime/ppu/ppu_memory.h"   /* vm_base (guest mem) */
++#include "../../runtime/syscalls/sys_event.h"   /* sys_event_queue_state_hint */
+ #include "ps3emu/ps3_tprof.h"    /* PS3_TPROF: in-process samples of the SPU workers */
+ #include <stdio.h>
+ #include <stdlib.h>   /* getenv -- an implicit decl returns int, truncating the pointer */
+@@ -41,6 +42,7 @@ uint32_t g_ydkj_real_spurs_ea   = 0;   /* real CellSpurs instance EA (for the ta
+ #include <windows.h>
+ #else
+ #include <pthread.h>
++#include <sched.h>
+ #include <time.h>
+ #endif
+ #include "ps3emu/thread_name.h"
+@@ -953,6 +955,90 @@ uint32_t spurs_port_queue(uint32_t port)
+     return q;
+ }
+ 
++/* For lifted SPU code that sent a request through SPURS event port <port>
++ * and then waits for the big-endian word at <ea> to stop reading <expect>
++ * (a slot bitmap the request's handler refills): is that request lost, so
++ * that only asking again can end the wait? Not while an event is pending on
++ * the port's queue or the word has changed -- either ends the wait by
++ * itself -- and not while the queue's receiver is still handling an event
++ * (it may be ours; up to 1 ms is given to finish). Lost when the queue is
++ * empty, its receiver sleeps in its receive and the word still reads
++ * <expect>: the request was served and what it brought went to someone
++ * else. A port with no queue counts as lost. Heavenly Sword's Havok slot
++ * allocator needs this (tools/spu_patches.py there): asking again on every
++ * empty wake cost its fort battle about 0.7 fps. */
++/* PS3_SPURS_LOST_STATS=1: every 20000 calls, how they ended and how long
++ * the busy waits took (the cost of the check itself). */
++static uint64_t s_lost_n[5];        /* calls, pending, changed, lost, busy waits */
++static uint64_t s_lost_wait_ns;
++static int lost_stats_on(void)
++{
++    static int on = -1;
++    if (on < 0) { const char* e = getenv("PS3_SPURS_LOST_STATS"); on = e && e[0] == '1'; }
++    return on;
++}
++static int lost_note(int why, uint64_t wait_ns)
++{
++    if (lost_stats_on()) {
++        __atomic_fetch_add(&s_lost_n[why], 1, __ATOMIC_RELAXED);
++        if (wait_ns) {
++            __atomic_fetch_add(&s_lost_n[4], 1, __ATOMIC_RELAXED);
++            __atomic_fetch_add(&s_lost_wait_ns, wait_ns, __ATOMIC_RELAXED);
++        }
++        if (__atomic_add_fetch(&s_lost_n[0], 1, __ATOMIC_RELAXED) % 20000 == 0)
++            fprintf(stderr, "[spurs-lost] calls=%llu pending=%llu changed=%llu lost=%llu"
++                            " busy-waits=%llu wait=%.1f ms\n",
++                    (unsigned long long)s_lost_n[0], (unsigned long long)s_lost_n[1],
++                    (unsigned long long)s_lost_n[2], (unsigned long long)s_lost_n[3],
++                    (unsigned long long)s_lost_n[4], (double)s_lost_wait_ns / 1e6);
++    }
++    return why == 3;
++}
++
++#ifndef _WIN32
++static uint64_t lost_since_ns(const struct timespec* t0)
++{
++    struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
++    return (uint64_t)((now.tv_sec - t0->tv_sec) * 1000000000LL + (now.tv_nsec - t0->tv_nsec)) + 1;
++}
++#endif
++
++int spurs_port_request_lost(uint32_t port, uint32_t ea, uint32_t expect)
++{
++    const uint32_t q = spurs_port_queue(port);
++    if (!q) return lost_note(3, 0);
++    int waited = 0;
++#ifdef _WIN32
++    const ULONGLONG t0 = GetTickCount64();
++#define LOST_WAITED() (waited ? (uint64_t)(GetTickCount64() - t0) * 1000000ull + 1 : 0)
++#else
++    struct timespec t0, now;
++    clock_gettime(CLOCK_MONOTONIC, &t0);
++#define LOST_WAITED() (waited ? lost_since_ns(&t0) : 0)
++#endif
++    for (;;) {
++        const int st = sys_event_queue_state_hint(q);
++        if (st == SYS_EVENT_QUEUE_PENDING) return lost_note(1, LOST_WAITED());
++        uint32_t w = __atomic_load_n((const uint32_t*)(vm_base + ea), __ATOMIC_ACQUIRE);
++        w = __builtin_bswap32(w);
++        if (w != expect) return lost_note(2, LOST_WAITED());
++        if (st != SYS_EVENT_QUEUE_BUSY) return lost_note(3, LOST_WAITED());   /* idle or unknown */
++#ifdef _WIN32
++        if (GetTickCount64() - t0 > 1) return lost_note(3, LOST_WAITED());
++        waited = 1;
++        SwitchToThread();
++#else
++        clock_gettime(CLOCK_MONOTONIC, &now);
++        if ((now.tv_sec - t0.tv_sec) * 1000000000LL + (now.tv_nsec - t0.tv_nsec) > 1000000LL)
++            return lost_note(3, LOST_WAITED());
++        waited = 1;
++        sched_yield();
++#endif
++    }
++}
++
++#undef LOST_WAITED
++
+ s32 cellSpursAttachLv2EventQueue(CellSpurs* spurs, u32 queue, u8* port,
+                                  s32 isDynamic)
+ {
+@@ -1299,7 +1385,7 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, CellSpursTaskId* taskId,
              g_ydkj_real_taskset_ea = taskset_ea;
              g_ydkj_real_taskid     = i;
  
@@ -3936,7 +4043,7 @@ index 1d3c7272..e68ac79c 100644
                     " ctx=0x%08X lsp=%08X %08X %08X %08X)\n",
                     s_tasks[i].id, elf, task_arg[0], task_arg[1], task_arg[2], task_arg[3],
                     context_ea, task_lsp[0], task_lsp[1], task_lsp[2], task_lsp[3]);
-@@ -1734,8 +1734,8 @@ s32 cellSpursAddWorkload(CellSpurs* spurs, CellSpursWorkloadId* wid,
+@@ -1734,8 +1820,8 @@ s32 cellSpursAddWorkload(CellSpurs* spurs, CellSpursWorkloadId* wid,
  
              /* wid out-param is guest BE */
              vm_write32((u32)(uintptr_t)wid, i);
@@ -3947,7 +4054,7 @@ index 1d3c7272..e68ac79c 100644
              spurs_api_unlock(si);
              return CELL_OK;
          }
-@@ -2347,6 +2347,35 @@ s32 cellSpursReadyCountStore(CellSpurs* spurs, CellSpursWorkloadId wid,
+@@ -2347,6 +2433,35 @@ s32 cellSpursReadyCountStore(CellSpurs* spurs, CellSpursWorkloadId wid,
  {
      if (!spurs) return CELL_SPURS_CORE_ERROR_NULL_POINTER;
      if (wid >= SPURS_MAX_WID) return CELL_SPURS_CORE_ERROR_INVAL;
@@ -3983,7 +4090,7 @@ index 1d3c7272..e68ac79c 100644
      struct SpursInst* si;
      s32 rc = spurs_api_lock((u32)(uintptr_t)spurs, &si);
      if (rc) return rc;
-@@ -3109,11 +3138,30 @@ s32 cellSpursJobGuardReset(u64 guard_ea)
+@@ -3109,11 +3224,30 @@ s32 cellSpursJobGuardReset(u64 guard_ea)
   * chain then gives up this pass rather than spinning the walker thread
   * forever). An unknown guard opens immediately -- a chain guarded by something
   * we never saw initialised must not deadlock the walker. */
@@ -4016,7 +4123,7 @@ index 1d3c7272..e68ac79c 100644
          if (s_jobguards[i].pending >= s_jobguards[i].reset) {
              /* Consume exactly one release worth of credits, so notifies that
               * arrived during the previous lap still count. */
-@@ -3166,6 +3214,23 @@ static u64 spurs_event_data3_probe(void)
+@@ -3166,6 +3300,23 @@ static u64 spurs_event_data3_probe(void)
  
  static void jc_signal_done(u32 jc_ea, int job_index)
  {
@@ -4040,7 +4147,7 @@ index 1d3c7272..e68ac79c 100644
      /* Carry the job's mailbox answer in the completion event. On hardware the
       * SPU's outbound/interrupt mailbox is what the SPURS event delivers; a
       * synthetic payload means the caller reads back zero for whatever it
-@@ -3219,6 +3284,91 @@ static void jc_signal_done(u32 jc_ea, int job_index)
+@@ -3219,6 +3370,91 @@ static void jc_signal_done(u32 jc_ea, int job_index)
      }
  }
  
@@ -4132,7 +4239,7 @@ index 1d3c7272..e68ac79c 100644
  /* Where a walk stopped. halted: on an END/RET/ABORT word (cmd), which the next
   * walk reads again; otherwise parked on a closed guard or an idle stretch. */
  static void jc_stop(int slot, u32 pc, u32 ret_pc, int halted, u64 cmd)
-@@ -3256,7 +3406,20 @@ static void jc_execute(int slot)
+@@ -3256,7 +3492,20 @@ static void jc_execute(int slot)
       * count that instead and reset it whenever real work happens. */
      int idle = 0;
      for (;; idle++) {
@@ -4154,7 +4261,7 @@ index 1d3c7272..e68ac79c 100644
          u64 cmd = vm_read64(pc);
          u32 op  = (u32)(cmd & 7);
          u32 ext = (u32)(cmd & 127);
-@@ -3286,6 +3449,21 @@ static void jc_execute(int slot)
+@@ -3286,6 +3535,21 @@ static void jc_execute(int slot)
                        printf("[cellSpurs] chain 0x%08X: END after %d job(s) (#%u)\n",
                               jc_ea, jobs, n_end); }
                  if (jobs) jc_signal_done(jc_ea, jobs - 1);
@@ -4176,7 +4283,7 @@ index 1d3c7272..e68ac79c 100644
                  jc_stop(slot, pc, ret_pc, 1, cmd);
                  return;
              }
-@@ -3301,14 +3479,49 @@ static void jc_execute(int slot)
+@@ -3301,14 +3565,49 @@ static void jc_execute(int slot)
          }
          if (op == 7 && ext == (7 | (1 << 3))) {           /* GUARD */
              u32 g_ea = (u32)(cmd & ~127ull);
@@ -4228,7 +4335,7 @@ index 1d3c7272..e68ac79c 100644
          pc += 8;
      }
      jc_stop(slot, idle_pc, ret_pc, 0, 0);
-@@ -4188,6 +4401,76 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
+@@ -4188,6 +4487,76 @@ s32 _cellSpursLFQueueInitialize(u64 owner_ea, u64 queue_ea, u64 buffer_ea,
      return CELL_OK;
  }
  
@@ -13864,7 +13971,7 @@ index 9041b409..4e4976d2 100644
          }
      }
 diff --git a/runtime/syscalls/sys_event.c b/runtime/syscalls/sys_event.c
-index 25bca77a..b7f9e464 100644
+index 25bca77a..759db4fb 100644
 --- a/runtime/syscalls/sys_event.c
 +++ b/runtime/syscalls/sys_event.c
 @@ -10,6 +10,11 @@
@@ -14115,7 +14222,28 @@ index 25bca77a..b7f9e464 100644
  /* Table lock for allocation */
  #ifdef _WIN32
  static CRITICAL_SECTION s_evt_table_lock;
-@@ -520,7 +754,18 @@ int64_t sys_event_queue_receive(ppu_context* ctx)
+@@ -388,6 +622,20 @@ int64_t sys_event_queue_destroy(ppu_context* ctx)
+  * r4 = pointer to sys_event_t in guest memory
+  * r5 = timeout_usec (0 = infinite)
+  * -----------------------------------------------------------------------*/
++int sys_event_queue_state_hint(uint32_t queue_id)
++{
++    sys_event_queue_info* q;
++    if (!event_queue_begin(queue_id, &q)) return SYS_EVENT_QUEUE_UNKNOWN;
++    int st = SYS_EVENT_QUEUE_UNKNOWN;
++    if (__atomic_load_n(&q->active, __ATOMIC_ACQUIRE)) {
++        if (__atomic_load_n(&q->count, __ATOMIC_ACQUIRE) > 0)        st = SYS_EVENT_QUEUE_PENDING;
++        else if (__atomic_load_n(&q->waiters, __ATOMIC_ACQUIRE) > 0) st = SYS_EVENT_QUEUE_IDLE;
++        else                                                         st = SYS_EVENT_QUEUE_BUSY;
++    }
++    event_queue_end(queue_id);
++    return st;
++}
++
+ /* A queue has a producer again (SPURS re-attach after a finalize). Without this
+  * the cancel is permanent: the flag survives, every later receive fails, and a
+  * title that tears its audio down and brings it back never runs again. */
+@@ -520,7 +768,18 @@ int64_t sys_event_queue_receive(ppu_context* ctx)
  #endif
          return (int64_t)(int32_t)CELL_ESRCH;
      }
@@ -14134,7 +14262,7 @@ index 25bca77a..b7f9e464 100644
      event_queue_end(queue_id);
      return rc;
  }
-@@ -955,7 +1200,19 @@ int64_t sys_event_queue_drain(ppu_context* ctx)
+@@ -955,7 +1214,19 @@ int64_t sys_event_queue_drain(ppu_context* ctx)
   * ========================================================================= */
  
  /* Helper to enqueue an event into a queue */
@@ -14154,6 +14282,28 @@ index 25bca77a..b7f9e464 100644
  {
      { const int qi = (int)(q - g_sys_event_queues);
        if (qi >= 0 && qi < SYS_EVENT_QUEUE_MAX) { s_last_evt[qi] = *evt; s_have_last_evt[qi] = 1; } }
+diff --git a/runtime/syscalls/sys_event.h b/runtime/syscalls/sys_event.h
+index 68ecc446..d7f076af 100644
+--- a/runtime/syscalls/sys_event.h
++++ b/runtime/syscalls/sys_event.h
+@@ -191,6 +191,17 @@ void sys_event_queue_cancel_by_id(uint32_t queue_id);
+ /* Undo the above when a producer attaches again. */
+ void sys_event_queue_uncancel_by_id(uint32_t queue_id);
+ 
++/* What a queue's consumer is doing, read without the queue's lock (a hint for
++ * code that must not block on it): SYS_EVENT_QUEUE_IDLE when nothing is
++ * pending and a receiver sleeps in sys_event_queue_receive, _PENDING when an
++ * event waits to be taken, _BUSY when nothing is pending and no receiver
++ * waits (it is handling the last one), _UNKNOWN for a queue that is not
++ * there. Lifted SPU code uses it to tell a request it sent that is still on
++ * its way from one that was served and lost. */
++enum { SYS_EVENT_QUEUE_UNKNOWN = -1, SYS_EVENT_QUEUE_IDLE = 0,
++       SYS_EVENT_QUEUE_PENDING = 1, SYS_EVENT_QUEUE_BUSY = 2 };
++int sys_event_queue_state_hint(uint32_t queue_id);
++
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/runtime/syscalls/sys_fs.c b/runtime/syscalls/sys_fs.c
 index a5cdd430..d67da4ef 100644
 --- a/runtime/syscalls/sys_fs.c

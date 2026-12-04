@@ -42,15 +42,27 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
     way. The bitmap does not leak: in normal play its free count swings
     from 0 to 13.
   - The fix (`tools/spu_patches.py`, applied to the lifted code after the
-    SPU lift) asks again when the task wakes to that empty bitmap, at most
-    every 2 ms; `HS_SLOT_REREQ=0` turns it off. Some of the extra requests
-    find the refill queue full (142 in 30 runs); the next one goes 2 ms
-    later. Besides these requests, the queue carries only the PPU's stop
-    message to the refill thread at a level change, and none of those
-    failed.
+    SPU lift) asks again when the task wakes to that empty bitmap and its
+    request is really gone: nothing pending on the refill queue, the refill
+    thread asleep on it, and the slot word still zero
+    (`spurs_port_request_lost` in the toolkit). `HS_SLOT_REREQ=0` turns it
+    off. Besides these requests, the queue carries only the PPU's stop
+    message to the refill thread at a level change.
+  - The first version (2026-12-02) asked again at most every 2 ms on any
+    empty wake, without checking. It cost about 0.7 fps in the fort battle
+    and the extra requests found the queue full 142 times in 30 runs. The
+    checked version (2026-12-03) asks again 2 to 19 times per 540 s run and
+    costs about 0.45 fps (59.23/59.24/59.47 against 59.69/59.94/59.78 in
+    three pairs, 300–510 s). Its BUSY wait totals 113 ms per run, so the gap
+    is not the check itself; part of it may be that the runs without the fix
+    that reach the end are those where the race did not happen.
+  - Without the fix, a stranded task does not sleep: it wakes on every
+    write to the line and spun some 420,000 times a second after the
+    picture stopped (an observe-only build, 2026-12-03).
   - Seven-minute fort-battle probes: 2 freezes in 20 runs before, 0 in 42
-    after. That rules out the old rate, not a much rarer one; a long played
-    session is the next check.
+    with the first version and 0 in 30 with the checked one. That rules out
+    the old rate, not a much rarer one; a long played session is the next
+    check.
 - [ ] **Play chapter 1 through** and validate its checkpoints, transitions
       and audio restarts beyond the fort battle probes.
 - [ ] **The rest of the story:** the chapters bring no SPU module of their
@@ -73,7 +85,11 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       without frame dumps, and inspect the worst present intervals with
       `tools/frametimes.py --worst 10 --stall-ms 50`; the original report
       overlapped an automated probe and used GPU readback, so it cannot
-      isolate the cause.
+      isolate the cause. Headless (2026-12-03): runs without the freeze fix
+      have no present over 33 ms in 300–510 s, and the shader cache was
+      ruled out; with the fix each run shows one burst of about a second of
+      60–490 ms frames that lines up with no re-request. A windowed run of
+      the same scene is still to do.
 - [ ] Correct the automated chapter-navigation script and confirm gameplay
       visually before measuring: in the old `ch1fps` probe the dumps showed
       the CHAPTER SELECT menu, so its rate is not a chapter 1 baseline.
