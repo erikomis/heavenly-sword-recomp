@@ -25,6 +25,7 @@ export interface Settings {
   frameGen: boolean;
   upscale: string;
   resScale: string;
+  aspect: string;
   gameIcon: boolean;
   aa: string;
   sharpen: number;
@@ -505,6 +506,7 @@ function bindSettings() {
   bindSelect("window-mode", "windowMode");
   bindSelect("display", "display");
   bindSelect("res-scale", "resScale");
+  bindSelect("aspect", "aspect");
   bindSelect("upscale", "upscale");
   bindSelect("input-mode", "inputMode");
   bindSelect("window-size", "windowSize");
@@ -621,6 +623,7 @@ const DEFAULTS: Partial<Settings> = {
   frameGen: false,
   upscale: "",
   resScale: "",
+  aspect: "",
   gameIcon: false,
   aa: "",
   sharpen: 0,

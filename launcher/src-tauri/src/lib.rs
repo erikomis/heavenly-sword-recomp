@@ -92,6 +92,9 @@ pub struct Settings {
     /// PS3_RES_SCALE: the internal resolution as a multiple of 1280x720,
     /// "" (native), "1.5" (1080p), "2" (1440p) or "3" (4K). Experimental.
     pub res_scale: String,
+    /// PS3_ASPECT: "" (16:9, the game's own), "21:9" or "32:9": a wider
+    /// picture with the view widened to the sides (hor+), the HUD kept 16:9.
+    pub aspect: String,
     /// The player's own ICON0.PNG in the Dock instead of the placeholder.
     pub game_icon: bool,
     /// PS3_AA: "" (off), "fxaa" or "smaa".
@@ -205,6 +208,7 @@ impl Default for Settings {
             frame_gen: false,
             upscale: String::new(),
             res_scale: String::new(),
+            aspect: String::new(),
             game_icon: false,
             aa: String::new(),
             sharpen: 0.0,
@@ -1135,6 +1139,15 @@ fn res_scale_value(v: &str) -> Option<String> {
     (x > 1.0 && x <= 4.0).then(|| format!("{}", (x * 4.0).round() / 4.0))
 }
 
+/// PS3_ASPECT for the `aspect` setting: the wide shapes offered, or None for
+/// the game's own 16:9 (also for anything else).
+fn aspect_value(v: &str) -> Option<String> {
+    match v.trim() {
+        "21:9" | "32:9" => Some(v.trim().to_string()),
+        _ => None,
+    }
+}
+
 /// "<w>x<h>", as PS3RECOMP_METAL_WINDOW takes it (the runtime accepts
 /// 160x90 .. 16384x16384; the launcher keeps to sane screen sizes).
 fn valid_window_size(v: &str) -> bool {
@@ -1217,6 +1230,9 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
     }
     if let Some(k) = res_scale_value(&s.res_scale) {
         set("PS3_RES_SCALE", k);
+    }
+    if let Some(a) = aspect_value(&s.aspect) {
+        set("PS3_ASPECT", a);
     }
     if s.upscale == "metalfx" {
         set("PS3_UPSCALE", "metalfx".into());
@@ -1693,6 +1709,7 @@ const FEATURE_MARKERS: &[&str] = &[
     "PS3_AA",               // the present pass: AA, sharpen, vibrance, contrast
     "PS3_GRAIN",            // vignette, grain and the colour LUT
     "PS3_RES_SCALE",        // internal resolution
+    "PS3_ASPECT",           // ultrawide (hor+)
     "PS3_UPSCALE",          // MetalFX
     "PS3_AUDIO_VOLUME",     // volume, mute and output device
     "PS3_INPUT_MAP",        // bindings, input mode, mouse camera, rumble
@@ -3794,6 +3811,15 @@ mod tests {
         assert_eq!(res_scale_value("2.6").as_deref(), Some("2.5"));
         assert_eq!(res_scale_value("5"), None);
         assert_eq!(res_scale_value("1080p"), None);
+    }
+
+    #[test]
+    fn aspect_values() {
+        assert_eq!(aspect_value(""), None);
+        assert_eq!(aspect_value("16:9"), None);
+        assert_eq!(aspect_value("4:3"), None);
+        assert_eq!(aspect_value("21:9").as_deref(), Some("21:9"));
+        assert_eq!(aspect_value(" 32:9 ").as_deref(), Some("32:9"));
     }
 
     #[test]
