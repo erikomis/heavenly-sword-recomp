@@ -90,9 +90,16 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       ruled out; with the fix each run shows one burst of about a second of
       60–490 ms frames that lines up with no re-request. A windowed run of
       the same scene is still to do.
-- [ ] Correct the automated chapter-navigation script and confirm gameplay
-      visually before measuring: in the old `ch1fps` probe the dumps showed
-      the CHAPTER SELECT menu, so its rate is not a chapter 1 baseline.
+- [x] A New Game probe that reaches chapter 1 by itself (2026-12-04):
+      `PAD_SCRIPT="$(tools/ch1_pad_script.py)"`. New Game plays the opening
+      movie and the prologue battle before the menu with CHAPTER SELECT
+      shows, and that menu arrived around 270 s in one run and after 295 s in
+      the next, so the old presses at fixed times (62–116 s) landed in the
+      prologue and the old `ch1fps` probe sat on the menu from 300 s on. The
+      script pulses CROSS every 5 s from 250 to 400 s, which takes the
+      default at every step (menu, chapter wheel on CHAPTER ONE) and skips the
+      cutscenes. In `ch1nav2` the dumps show chapter 1's opening fight ("The
+      Art of Battle", HUD up) from 410 s to the end at 600 s.
 
 ### Graphics
 

@@ -66,7 +66,9 @@ tools/probe.sh <label> <seconds> [VAR=value ...]
   CROSS 0x4000, START 0x0008, UP 0x0010, DOWN 0x0040. A working
   Start-New-Game script:
   `PAD_SCRIPT="34:0x4000,35:0x0,38:0x4000,39:0x0,46:0x4000,47:0x0"`;
-  add presses at 62/80/98/116 s to walk CHAPTER SELECT into chapter 1.
+  to go on into chapter 1, use `PAD_SCRIPT="$(tools/ch1_pad_script.py)"`
+  (it pulses CROSS through the prologue's end, the menu and the chapter
+  wheel; chapter 1 play is on screen by ~410 s, so measure after ~450 s).
 - **Move the autosave aside before a New Game probe** — runs leave one in
   `rpcs3/dev_hdd0/home/00000001/savedata/BCUS98132-GAMEAUTOSAVE` and a
   present save skips part of the flow:
@@ -111,7 +113,8 @@ Inspect the frame dumps for the measured window before calling it gameplay:
 a loaded chapter WAD or intro FMV does not prove the battle is running, and
 an animated menu can keep requesting flips at 60 Hz. Luminance alone cannot
 identify the scene. In `ch1fps`, the 300 s and final dumps show the CHAPTER
-SELECT menu, so the 300–1500 s rate is not a chapter 1 gameplay baseline.
+SELECT menu, so the 300–1500 s rate is not a chapter 1 gameplay baseline
+(its fixed-time presses fell in the prologue; see `tools/ch1_pad_script.py`).
 
 ## The established debugging pattern
 

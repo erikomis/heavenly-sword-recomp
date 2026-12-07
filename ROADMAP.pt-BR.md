@@ -98,10 +98,16 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       execução mostra uma rajada de cerca de um segundo de quadros de
       60–490 ms que não coincide com nenhum pedido refeito. Falta rodar a
       mesma cena em janela.
-- [ ] Corrigir o script automático de navegação entre capítulos e confirmar
-      o gameplay pela imagem antes de medir: na probe antiga `ch1fps` os
-      dumps mostravam o menu CHAPTER SELECT, então a taxa dela não serve de
-      base para o capítulo 1.
+- [x] Uma probe de New Game que chega sozinha ao capítulo 1 (2026-12-04):
+      `PAD_SCRIPT="$(tools/ch1_pad_script.py)"`. O New Game passa o filme de
+      abertura e a batalha do prólogo antes do menu com CHAPTER SELECT, e esse
+      menu chegou por volta de 270 s numa rodada e depois de 295 s na outra;
+      por isso os apertos em horário fixo (62–116 s) caíam no prólogo e a
+      probe antiga `ch1fps` ficou no menu de 300 s em diante. O script aperta
+      CROSS a cada 5 s de 250 a 400 s, o que pega o padrão em cada passo (o
+      menu, a roda de capítulos já em CHAPTER ONE) e pula as cenas. Na
+      `ch1nav2` os dumps mostram a luta de abertura do capítulo 1 ("The Art
+      of Battle", com HUD) de 410 s até o fim, aos 600 s.
 
 ### Gráficos
 
