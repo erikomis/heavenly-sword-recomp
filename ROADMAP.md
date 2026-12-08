@@ -106,6 +106,10 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 - [ ] Check the toolkit's picture features on this game in a window:
       internal resolution, MetalFX upscaling, FXAA and SMAA, sharpening,
       anisotropic filtering, the colour filters and frame generation.
+      Done in fullscreen in the fort battle (2026-12-07): internal
+      resolution x1 to x4 and auto, SMAA, sharpening and anisotropic 16,
+      picture and fps (see Graphics and resolution, below). Still to do:
+      MetalFX, FXAA, the colour filters and frame generation.
 - [ ] Compare a few scenes against a reference capture (RPCS3 or the
       console) for missing effects.
 
@@ -261,8 +265,14 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       constants not staged again, and the vertex cache's hits drawn from
       buffers that stay on the GPU. The drain at x3 went from ~18 to
       ~11-12 ms a frame; windowed x2 with vsync is back to 59.5-59.7 fps.
-- [ ] Native byte permutation and the NEON VMX/SPU helpers, measured with
-      the [same-save protocol](docs/performance.md).
+- [x] The NEON VMX/SPU helpers and native byte permutation, measured with
+      the [same-save protocol](docs/performance.md). The exact NEON
+      floating-point helpers are in (run B2), and lifted SPU code runs in
+      the SPU's own round-toward-zero mode on the native instructions
+      (`SPU_FLOAT_RZ=1`, default). Native byte permutation was correct
+      (3,160,626 vector comparisons, 1,533 lifter checks) but bought no
+      speed (52.12 fps over 300–510 s), so it was removed: tried and
+      rejected.
 
 ### Other platforms
 

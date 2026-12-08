@@ -113,7 +113,11 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
 - [ ] Conferir neste jogo, numa janela, os recursos de imagem do toolkit:
       resolução interna, upscaling MetalFX, FXAA e SMAA, nitidez, filtro
-      anisotrópico, os filtros de cor e a geração de quadros.
+      anisotrópico, os filtros de cor e a geração de quadros. Feito em tela
+      cheia na batalha do forte (2026-12-07): resolução interna de x1 a x4
+      e auto, SMAA, nitidez e anisotrópico 16, imagem e fps (veja Gráficos e
+      resolução, abaixo). Falta: MetalFX, FXAA, os filtros de cor e a geração de
+      quadros.
 - [ ] Comparar algumas cenas com uma captura de referência (RPCS3 ou o
       console) para achar efeitos faltando.
 
@@ -276,8 +280,14 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       vértices desenhados de buffers que ficam na GPU. O drain em x3 foi de
       ~18 para ~11-12 ms por quadro; x2 em janela com vsync voltou a
       59,5-59,7 fps.
-- [ ] Permutação de bytes nativa e os helpers NEON de VMX/SPU, medidos com o
-      [protocolo do mesmo save](docs/performance.md).
+- [x] Os helpers NEON de VMX/SPU e a permutação de bytes nativa, medidos com
+      o [protocolo do mesmo save](docs/performance.md). Os helpers NEON
+      exatos de ponto flutuante estão dentro (execução B2), e o código SPU
+      traduzido roda no modo da própria SPU, arredondando para zero, com as
+      instruções nativas (`SPU_FLOAT_RZ=1`, padrão). A permutação de bytes
+      nativa estava correta (3.160.626 comparações de vetores, 1.533
+      checagens do lifter), mas não trouxe velocidade (52,12 fps em
+      300–510 s) e foi removida: testada e rejeitada.
 
 ### Outras plataformas
 
