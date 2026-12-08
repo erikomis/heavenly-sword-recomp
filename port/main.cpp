@@ -544,6 +544,34 @@ static void hs_defaults(void)
      *     its HUD and keep 16:9 in the middle. Read only when PS3_ASPECT asks
      *     for something wider. */
     setenv("PS3_ASPECT_HUD_AFTER", "ac2a6b7cf0fa8b68", 0);
+    /* PS3_RES_SCALE_SMALL=native  targets up to half the display (640x360)
+     *     stay at the guest's size under PS3_RES_SCALE, their draws reading
+     *     WPOS undivided. The exposure's luminance chain (64x64 down to the
+     *     1x1 the PPU reads) stops halving at a scale that is not an integer:
+     *     at 1.5 the fort battle read an exposure ~10x too dark (mean
+     *     luminance 5-10 against 76-80 at 1 and 2). With it, 1.5 matches 1;
+     *     2 and 3 unchanged (2026-12-07, sf15/sf2/sf3 probes). Read only when
+     *     the scale is not 1. */
+    setenv("PS3_RES_SCALE_SMALL", "native", 0);
+    /* PS3_RES_SCALE_BIG=fit  a target larger than the display (the title's
+     *     2560x1440 scene, its own 2x2 supersample of 720p) is scaled only
+     *     as far as the scaled display, not by the whole scale. At 3 the
+     *     scene's GPU time per frame went from 24.3 to ~12 ms (fort battle,
+     *     headless), the fullscreen picture unchanged in brightness; the
+     *     shadow atlas, sampled with normalized coordinates, follows. The
+     *     extra supersample above the display is what it gives up.
+     *     (2026-12-07, bigexp/fitexp/fs3fit probes.) */
+    setenv("PS3_RES_SCALE_BIG", "fit", 0);
+    /* PS3RECOMP_SPURS_WORKER_WAKE=1  a SPURS dispatch wakes the policy-module
+     *     worker it filled, not the coordinator and all six workers, which
+     *     then queued for the same lock (upstream fcfc3054). The main thread
+     *     spins on the job manager's progress counters (func_00CAE0E8,
+     *     ~2.8 ms a frame), so the hop is on its critical path: x3
+     *     fullscreen fort 37.43 -> 40.26 fps and 35.50 -> 36.74 in reversed
+     *     order, frames over 33 ms 132 -> 16 and 384 -> 170; New Game to
+     *     chapter 1 with it held 58.7-59.4 flips/s, no job-manager stall
+     *     (2026-12-07, engruns4/engruns5). */
+    setenv("PS3RECOMP_SPURS_WORKER_WAKE", "1", 0);
     /* GCM_WAITFLIP_PPU=2  cellGcmSetWaitFlip lets the PPU run one frame ahead
      *     (still at most one frame per vblank), as on the console, where the
      *     wait is a command for the RSX and not a stall of the PPU. Waiting

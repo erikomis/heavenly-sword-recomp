@@ -231,6 +231,11 @@ PPU running one frame ahead, English unless `PS3_LANG` says otherwise...).
 sides at the same height and the HUD stays 16:9 in the middle. At 21:9 it
 cost no measurable fps in the fort battle (still being checked in a window
 and at 32:9, see the [ROADMAP](ROADMAP.md)).
+`PS3_RES_SCALE` (x1 to x4) keeps the game's small reduction targets and its
+2560x1440 scene at sizes that hold the picture and the speed
+(`PS3_RES_SCALE_SMALL=native` and `PS3_RES_SCALE_BIG=fit`, both default):
+fullscreen with SMAA, x1, x2 and the automatic scale hold 60 fps on this
+Mac; x3 runs at about 51, held by the game's own main thread.
 The picture and input switches (`PS3_RES_SCALE`, `PS3_UPSCALE=metalfx`,
 `PS3_AA=fxaa|smaa`, `PS3_SHARPEN`, `PS3_ANISO`, `PS3_WINDOW_MODE`,
 `PS3_VSYNC`, `PS3_FRAMEGEN`, `PS3RECOMP_METAL_FPS`...) are the ones the app

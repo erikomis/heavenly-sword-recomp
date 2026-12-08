@@ -142,6 +142,29 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
 ### Gráficos e resolução
 
+- [x] Resolução interna de x1 a x4 que mantém a imagem (2026-12-07).
+  - Em `PS3_RES_SCALE=1.5` a batalha do forte ficava quase preta: a cadeia
+    de luminância do jogo (64x64 dividida pela metade até o 1x1 de onde a
+    PPU lê a exposição) para de dividir numa escala que não é inteira, e a
+    exposição saía ~10x escura demais (luminância média 5-10 contra 76-80
+    em 1 e 2). `PS3_RES_SCALE_SMALL=native`, ligado por padrão, mantém os
+    alvos de até metade da tela no tamanho do console; 1.5 agora fica
+    igual a 1.
+  - `PS3_RES_SCALE_BIG=fit`, ligado por padrão: a cena de 2560x1440 do jogo
+    (o supersample 2x2 dele mesmo sobre 720p) só cresce até a tela
+    escalada, e não pela escala inteira. Em 3 o tempo de GPU da cena por
+    quadro caiu de 24,3 para ~12 ms; perde-se o supersample além da tela.
+  - Com SMAA ou FXAA e uma imagem maior que o seu lugar na tela, o
+    anti-aliasing agora roda depois da redução Lanczos, no tamanho da tela:
+    x3 em tela cheia com SMAA foi de 42 para 50 fps.
+  - Batalha do forte em tela cheia, SMAA, aniso 16, nitidez 0,6: x1 59,9
+    fps, x2 59,9, auto (2,25 num painel 3024x1964) 59,9, x3 cerca de 51
+    (200-300 s; 37-40 no trecho mais pesado, 300-510 s), x4 48,7. x3 e x4
+    são segurados pela thread principal do jogo, não pela GPU (veja
+    Desempenho). Numa tela menor que 4K, o auto já usa todos os pixels.
+- [ ] Telas mais altas (16:10 e os painéis do MacBook), vert+: a imagem
+      ocupa a altura e as câmeras veem mais em cima e embaixo; hoje há
+      faixas pretas em cima e embaixo.
 - [ ] Ultrawide (21:9 / 32:9), `PS3_ASPECT` (2026-12-04, até agora sem
       janela).
   - A metade do toolkit veio do fork do inFAMOUS 1: todo alvo do motor fica
@@ -218,7 +241,20 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       a cinco intervalos ≥25 ms e nenhum ≥33 ms em 210 s.
 - [ ] As esperas ativas da thread principal nos contadores das lanes do WWS
       (`func_00CAE0E8` / `func_00CADCC8`, cerca de 10% do tempo dela):
-      acordar as lanes de job mais cedo em vez de girar.
+      acordar as lanes de job mais cedo em vez de girar. Um primeiro passo
+      está ligado por padrão (2026-12-07): `PS3RECOMP_SPURS_WORKER_WAKE=1`
+      acorda só o worker que o despacho encheu, x3 em tela cheia +3,5 a
+      +7,6% e bem menos quadros acima de 33 ms. Uma amostragem em x2 e x3
+      mostrou o quadro como ~14 ms de trabalho da própria thread principal
+      mais ~3-4 ms esperando a cadeia de jobs; o giro caiu de ~2,8 para
+      ~1,8 ms por quadro, parte dele virando espera numa fila de eventos.
+- [x] A thread do RSX mais leve (2026-12-07): a análise do fragment program
+      guardada por programa em vez de refeita a cada draw, a arena de
+      staging dimensionada pelo último commit em vez de dobrar a partir de
+      4 MB, constantes iguais não copiadas de novo, e os acertos do cache de
+      vértices desenhados de buffers que ficam na GPU. O drain em x3 foi de
+      ~18 para ~11-12 ms por quadro; x2 em janela com vsync voltou a
+      59,5-59,7 fps.
 - [ ] Permutação de bytes nativa e os helpers NEON de VMX/SPU, medidos com o
       [protocolo do mesmo save](docs/performance.md).
 

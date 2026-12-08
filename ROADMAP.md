@@ -133,6 +133,29 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 
 ### Graphics and resolution
 
+- [x] Internal resolution x1 to x4 that keeps its picture (2026-12-07).
+  - At `PS3_RES_SCALE=1.5` the fort battle went near black: the title's
+    luminance chain (64x64 halved down to the 1x1 the PPU reads its
+    exposure from) stops halving at a scale that is not an integer, and the
+    exposure came out ~10x too dark (mean luminance 5-10 against 76-80 at 1
+    and 2). `PS3_RES_SCALE_SMALL=native`, on by default, keeps targets up
+    to half the display at the guest's size; 1.5 now matches 1.
+  - `PS3_RES_SCALE_BIG=fit`, on by default: the title's 2560x1440 scene
+    (its own 2x2 supersample of 720p) is scaled only as far as the scaled
+    display, not by the whole scale. At 3 the scene's GPU time per frame
+    fell from 24.3 to ~12 ms; the supersample beyond the display is what
+    goes.
+  - With SMAA or FXAA and a picture larger than its place on screen, the
+    anti-aliasing now runs after the Lanczos reduction, at the screen's
+    size: x3 fullscreen with SMAA went from 42 to 50 fps.
+  - Fullscreen fort battle, SMAA, aniso 16, sharpen 0.6: x1 59.9 fps, x2
+    59.9, auto (2.25 on a 3024x1964 panel) 59.9, x3 about 51 (200-300 s;
+    37-40 over the heavier 300-510 s), x4 48.7. x3 and x4 are held by the
+    game's main thread, not the GPU (see Performance). On a screen smaller
+    than 4K, auto already uses every pixel of it.
+- [ ] Taller screens (16:10 and the MacBook panels), vert+: the picture
+      fills the height and the cameras see more above and below; now black
+      bars top and bottom.
 - [ ] Ultrawide (21:9 / 32:9), `PS3_ASPECT` (2026-12-04, headless so far).
   - The toolkit half came from the inFAMOUS 1 fork: every engine target is
     `aspect / (16/9)` times wider (1680x720 at 21:9), viewports, scissors,
@@ -204,7 +227,19 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       ≥25 ms and none ≥33 ms over 210 s.
 - [ ] The main thread's busy-waits on the WWS lane counters
       (`func_00CAE0E8` / `func_00CADCC8`, about 10% of its time): wake the
-      job lanes sooner instead of spinning.
+      job lanes sooner instead of spinning. A first step is on by default
+      (2026-12-07): `PS3RECOMP_SPURS_WORKER_WAKE=1` wakes only the worker a
+      dispatch filled, x3 fullscreen +3.5 to +7.6% and far fewer frames over
+      33 ms. A sample at x2 and x3 put the frame at ~14 ms of the main
+      thread's own work plus ~3-4 ms waiting on the job chain; the spin
+      fell from ~2.8 to ~1.8 ms a frame, partly turned into an event-queue
+      wait.
+- [x] The RSX thread lighter (2026-12-07): the fragment program's analysis
+      kept per program instead of redone each draw, the staging arena
+      sized from the last commit instead of doubled from 4 MB, unchanged
+      constants not staged again, and the vertex cache's hits drawn from
+      buffers that stay on the GPU. The drain at x3 went from ~18 to
+      ~11-12 ms a frame; windowed x2 with vsync is back to 59.5-59.7 fps.
 - [ ] Native byte permutation and the NEON VMX/SPU helpers, measured with
       the [same-save protocol](docs/performance.md).
 

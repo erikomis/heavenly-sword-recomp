@@ -240,6 +240,11 @@ diga outra coisa...). `PS3_ASPECT=21:9|32:9` desenha uma imagem mais larga:
 as câmeras veem mais dos lados na mesma altura e o HUD fica em 16:9 no meio.
 A 21:9 não custou fps mensurável na batalha do forte (ainda em verificação
 em janela e a 32:9, veja o [ROADMAP](ROADMAP.pt-BR.md)).
+`PS3_RES_SCALE` (x1 a x4) mantém os alvos pequenos de redução do jogo e a
+cena de 2560x1440 em tamanhos que preservam a imagem e a velocidade
+(`PS3_RES_SCALE_SMALL=native` e `PS3_RES_SCALE_BIG=fit`, ambos por padrão):
+em tela cheia com SMAA, x1, x2 e a escala automática seguram 60 fps neste
+Mac; x3 roda a cerca de 51, segurado pela thread principal do jogo.
 As chaves de imagem e de controle (`PS3_RES_SCALE`,
 `PS3_UPSCALE=metalfx`, `PS3_AA=fxaa|smaa`, `PS3_SHARPEN`, `PS3_ANISO`,
 `PS3_WINDOW_MODE`, `PS3_VSYNC`, `PS3_FRAMEGEN`, `PS3RECOMP_METAL_FPS`...) são
