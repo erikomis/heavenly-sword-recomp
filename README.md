@@ -52,7 +52,7 @@ the layout, tools, launcher and toolkit patch of the author's
 | Prologue: real-time opening cinematic, first battle, the ch0 level load, purgatory | ✅ |
 | Back to the menu with CHAPTER SELECT unlocked, chapter 1 and its fort battle | ✅ in probes |
 | Sound (FMOD Ex's SPU mixer), audio restarts between levels | ✅ |
-| Performance | ✅ 59.73–59.78 fps mean over 210 s in clean courtyard probes, no frame over 33 ms; sustained 60 in the heaviest fight is still to confirm ([protocol](docs/performance.md)) |
+| Performance | ✅ Sustained 60 in the heaviest courtyard fight at x1: 59.94 fps over 210 s, the worst frame 21.3 ms ([protocol](docs/performance.md)) |
 | Mid-battle freeze | ✅ fixed on 2026-12-02: 2 in 20 fort-battle runs before, 0 in 72 after (42 with the first version, 30 with the checked one, 2026-12-03); costs about 0.45 fps ([ROADMAP](ROADMAP.md)) |
 | Keyboard and mouse (a melee layout, mouse camera, remappable) | ✅ |
 | Controller (DualSense, DualShock 4 and Xbox through SDL), rumble | 🧪 in the toolkit, a full pad session is still to do |
@@ -146,8 +146,8 @@ What is being worked on now (details in [ROADMAP.md](ROADMAP.md)):
 
 - **Chapter 1 through, then the rest of the story:** checkpoints,
   transitions, audio restarts; new SPU modules lifted as they appear.
-- **Sustained 60 fps** in the heaviest courtyard fight, measured with the
-  same-save protocol.
+- **Faster at x3 and x4:** they are held by the game's main thread and its
+  wait on the SPU jobs, not the GPU.
 - **The app:** the RecompLauncher listing and a windowed pass over every
   page on this game. From v0.1.1 it updates itself (Updates > Download and
   install).

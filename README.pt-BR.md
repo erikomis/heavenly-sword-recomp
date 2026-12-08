@@ -53,7 +53,7 @@ mesmo autor. Veja [CREDITS.pt-BR.md](CREDITS.pt-BR.md).
 | Prólogo: cinemática de abertura em tempo real, primeira batalha, o carregamento do ch0, o purgatório | ✅ |
 | De volta ao menu com CHAPTER SELECT liberado, o capítulo 1 e a batalha do forte | ✅ em probes |
 | Som (o mixer SPU do FMOD Ex), reinícios do áudio entre fases | ✅ |
-| Desempenho | ✅ 59,73–59,78 fps de média em 210 s em probes limpas do pátio, nenhum quadro acima de 33 ms; 60 sustentados na luta mais pesada ainda a confirmar ([protocolo](docs/performance.md)) |
+| Desempenho | ✅ 60 sustentados na luta mais pesada do pátio em x1: 59,94 fps em 210 s, o pior quadro 21,3 ms ([protocolo](docs/performance.md)) |
 | Travamento no meio da batalha | ✅ corrigido em 2026-12-02: 2 em 20 execuções da batalha do forte antes, 0 em 72 depois (42 com a primeira versão, 30 com a verificada, 2026-12-03); custa cerca de 0,45 fps ([ROADMAP](ROADMAP.pt-BR.md)) |
 | Teclado e mouse (layout para jogo de luta corpo a corpo, câmera no mouse, remapeável) | ✅ |
 | Controle (DualSense, DualShock 4 e Xbox pelo SDL), vibração | 🧪 no toolkit; falta uma sessão inteira com controle |
@@ -152,8 +152,8 @@ O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md))
 - **O capítulo 1 inteiro, depois o resto da história:** checkpoints,
   transições, reinícios do áudio; módulos SPU novos traduzidos conforme
   aparecem.
-- **60 fps sustentados** na luta mais pesada do pátio, medidos com o
-  protocolo do mesmo save.
+- **Mais rápido em x3 e x4:** são segurados pela thread principal do jogo e
+  pela espera dela pelos jobs da SPU, não pela GPU.
 - **O app:** a listagem no RecompLauncher e um teste em janela de todas as
   páginas com este jogo. A partir da v0.1.1 ele se atualiza sozinho
   (Atualizações > Baixar e instalar).

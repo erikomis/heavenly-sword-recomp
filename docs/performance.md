@@ -53,6 +53,26 @@ C6 is close to the nominal rate but has not established locked 60 FPS.
 This port defaults to QoS 2 and a 100 us FIFO poll; setting
 `PS3_FRAMECLOCK_US=1000` restores the previous idle interval.
 
+## Current defaults, 2026-12-08
+
+The same protocol (benchmark save, pad script, 540 s, `PS3_FTRACE` over
+300–510 s, headless, x1) on executable `42087913b1e4`: every default of
+2026-12-08, including the present thread, the RSX-thread work of 2026-12-07
+and `PS3RECOMP_SPURS_WORKER_WAKE=1`.
+
+| Run | Frame dumps | Mean FPS | p50 ms | p95 ms | p99 ms | Worst ms | Intervals >=25 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| P60b | none | 59.94 | 16.73 | 18.14 | 18.76 | 21.30 | 0 |
+| P60c | every 1000 presents | 59.89 | 16.75 | 18.11 | 18.77 | 44.22 | 14 |
+
+P60b is the clean measurement: the console's 59.94 Hz with no interval over
+21.3 ms in 210 s. It wrote no image, so P60c repeated it with a frame dump
+every 1000 presents to show the scene: the fort battle from 160 s to the end
+(enemies, bodies, the HUD), at the same luminance throughout the window.
+Twelve of P60c's fourteen long intervals fall exactly 16.70 s apart, on the
+dumps' readbacks; the other two are 26.5 and 29.8 ms. P60a is void: the Mac
+slept mid-run (three hours of wall clock for 540 s of probe).
+
 ## Rejected trials
 
 The native byte-permutation C4 trial passed 3,160,626 independent vector

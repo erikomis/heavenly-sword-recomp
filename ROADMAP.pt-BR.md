@@ -261,9 +261,13 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
 ### Desempenho
 
-- [ ] 60 fps renderizados sustentados na luta mais pesada do pátio; as
-      execuções pareadas limpas chegaram a 59,73–59,78 de média, com quatro
-      a cinco intervalos ≥25 ms e nenhum ≥33 ms em 210 s.
+- [x] 60 fps renderizados sustentados na luta mais pesada do pátio
+      (2026-12-08, x1): 59,94 fps em 300–510 s, o pior intervalo 21,3 ms e
+      nenhum ≥25 ms, no protocolo do mesmo save com todos os padrões
+      atuais; uma repetição com capturas esparsas mostrou a batalha na tela
+      durante toda a janela ([docs/performance.md](docs/performance.md)).
+      As execuções limpas anteriores tinham chegado a 59,73–59,78, com
+      quatro a cinco intervalos ≥25 ms.
 - [ ] As esperas ativas da thread principal nos contadores das lanes do WWS
       (`func_00CAE0E8` / `func_00CADCC8`, cerca de 10% do tempo dela):
       acordar as lanes de job mais cedo em vez de girar. Um primeiro passo

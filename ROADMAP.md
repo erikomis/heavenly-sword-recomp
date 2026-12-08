@@ -247,9 +247,13 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 
 ### Performance
 
-- [ ] Sustained 60 rendered fps in the heaviest courtyard fight; the clean
-      paired runs reached 59.73–59.78 mean with four to five intervals
-      ≥25 ms and none ≥33 ms over 210 s.
+- [x] Sustained 60 rendered fps in the heaviest courtyard fight
+      (2026-12-08, x1): 59.94 fps over 300–510 s, the worst interval
+      21.3 ms and none ≥25 ms, on the same-save protocol with every current
+      default; a repeat with sparse frame dumps showed the battle on screen
+      through the window ([docs/performance.md](docs/performance.md)).
+      Earlier clean runs had reached 59.73–59.78 with four to five
+      intervals ≥25 ms.
 - [ ] The main thread's busy-waits on the WWS lane counters
       (`func_00CAE0E8` / `func_00CADCC8`, about 10% of its time): wake the
       job lanes sooner instead of spinning. A first step is on by default
