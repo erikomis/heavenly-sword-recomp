@@ -81,15 +81,19 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       variable of every short-lived SPU task, and Metal texture descriptors
       with no autorelease pool to drain. Heap growth over 380 s of the fort
       battle: 68.6 MB before, none after.
-- [ ] Brief hitches reported in manual fort combat. Run the same scene alone,
+- [x] Brief hitches reported in manual fort combat. Run the same scene alone,
       without frame dumps, and inspect the worst present intervals with
       `tools/frametimes.py --worst 10 --stall-ms 50`; the original report
       overlapped an automated probe and used GPU readback, so it cannot
       isolate the cause. Headless (2026-12-03): runs without the freeze fix
       have no present over 33 ms in 300–510 s, and the shader cache was
       ruled out; with the fix each run shows one burst of about a second of
-      60–490 ms frames that lines up with no re-request. A windowed run of
-      the same scene is still to do.
+      60–490 ms frames that lines up with no re-request. In fullscreen
+      (2026-12-08), the player's settings (auto 2.25, SMAA, anisotropic 16,
+      sharpening 0.6) over 300–510 s: no present interval at or over 50 ms,
+      the worst 47 ms in vert+ and 41 ms at 16:9. The heavy end of the
+      battle runs at ~53 fps there either way (53.66 vert+, 53.13 16:9),
+      so vert+ costs nothing measurable; x1 holds 60.
 - [x] A New Game probe that reaches chapter 1 by itself (2026-12-04):
       `PAD_SCRIPT="$(tools/ch1_pad_script.py)"`. New Game plays the opening
       movie and the prologue battle before the menu with CHAPTER SELECT
@@ -108,8 +112,25 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       anisotropic filtering, the colour filters and frame generation.
       Done in fullscreen in the fort battle (2026-12-07): internal
       resolution x1 to x4 and auto, SMAA, sharpening and anisotropic 16,
-      picture and fps (see Graphics and resolution, below). Still to do:
-      MetalFX, FXAA, the colour filters and frame generation.
+      picture and fps (see Graphics and resolution, below). 2026-12-08,
+      fullscreen with a real screen capture: FXAA clean; the colour filters
+      (`PS3_LUT_PRESET=film`, vibrance, contrast, vignette) graded as asked
+      at 59.92 fps; MetalFX upscales (1280x804 -> 3022x1898) but both
+      captures were covered by another window, so its picture is still to
+      see. Frame generation does not run on this game yet:
+  - It only exists on the old present path; this port's default present
+    thread (`PS3RECOMP_RSX_PRESENT_THREAD=1`) skips it without a word.
+  - The toolkit's vote for the camera found no shared view-projection:
+    Heavenly Sword uploads a premultiplied matrix per object (the position
+    comes from `c[268..271]` in 74 programs and `c[280..283]` in 26, and
+    neither gives one camera a frame: 166 and 1 degree fields of view). Its
+    viewports map depth the OpenGL way (scale and translate 0.5), which the
+    vote now accepts, and `PS3_FRAMEGEN_VOTE_MIN_W` keeps the 1024x3072
+    shadow atlas, which outvoted the scene, out of it.
+  - Next: the camera from the game itself (the projection is built in
+    `func_00A426E0`, see vert+) handed over with
+    `rsx_draw_engine_framegen_camera`, and the interpolation moved onto the
+    present thread.
 - [ ] Compare a few scenes against a reference capture (RPCS3 or the
       console) for missing effects.
 
@@ -161,7 +182,9 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
   - Fullscreen and borderless take the screen's shape by default
     (`PS3_ASPECT=auto`, also when unset, resolved in `hs_defaults()`); a
     window and a headless run keep 16:9. On a 3024x1964 panel the black
-    bars above and below are gone.
+    bars above and below are gone. macOS fullscreen puts the window below
+    the notch, so auto takes the screen's safe area (3024x1900 here, a
+    1280x804 picture); borderless takes the whole frame.
   - Below 16:9 every engine target is `(16/9) / aspect` times taller
     (1280x831 at 3024:1964) and the HUD keeps 16:9 in the middle, its
     rectangle starting on a whole pixel (a fractional start, 55.66, left a
@@ -262,7 +285,13 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       33 ms. A sample at x2 and x3 put the frame at ~14 ms of the main
       thread's own work plus ~3-4 ms waiting on the job chain; the spin
       fell from ~2.8 to ~1.8 ms a frame, partly turned into an event-queue
-      wait.
+      wait. 2026-12-08, x3 headless, fort battle 200–300 s: the defaults
+      58.98 fps; `PS3RECOMP_SPURS_STORE_WAKE=1` 54.09, `SPURS_IDLE_MAX=0`
+      51.84, both 54.83 -- rejected. Headless x3 is that close to 60, so
+      the job wake is not what holds x3 in fullscreen; there the RSX
+      thread's drain varied from 5 to 17 ms a frame between runs of the
+      same settings (the battle's own load), not with the filter switched
+      on.
 - [x] The RSX thread lighter (2026-12-07): the fragment program's analysis
       kept per program instead of redone each draw, the staging arena
       sized from the last commit instead of doubled from 4 MB, unchanged

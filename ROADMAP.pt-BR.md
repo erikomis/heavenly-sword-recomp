@@ -88,7 +88,7 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       variável de condição de cada task SPU de vida curta, e descritores de
       textura do Metal sem um pool de autorelease que esvazie. Crescimento do
       heap em 380 s da batalha do forte: 68,6 MB antes, nenhum depois.
-- [ ] Engasgos curtos relatados em combate manual no forte. Rodar a mesma
+- [x] Engasgos curtos relatados em combate manual no forte. Rodar a mesma
       cena sozinha, sem frame dumps, e olhar os piores intervalos de
       apresentação com `tools/frametimes.py --worst 10 --stall-ms 50`; o
       relato original coincidiu com uma probe automática e usou leitura da
@@ -96,8 +96,13 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       correção do travamento não têm nenhuma apresentação acima de 33 ms em
       300–510 s, e o cache de shaders foi descartado; com a correção, cada
       execução mostra uma rajada de cerca de um segundo de quadros de
-      60–490 ms que não coincide com nenhum pedido refeito. Falta rodar a
-      mesma cena em janela.
+      60–490 ms que não coincide com nenhum pedido refeito. Em tela cheia
+      (2026-12-08), com as configurações do jogador (auto 2,25, SMAA,
+      anisotrópico 16, nitidez 0,6) em 300–510 s: nenhum intervalo de
+      apresentação igual ou acima de 50 ms, o pior 47 ms em vert+ e 41 ms
+      em 16:9. O fim pesado da batalha roda a ~53 fps ali dos dois jeitos
+      (53,66 vert+, 53,13 16:9), então o vert+ não custa nada mensurável; x1
+      segura 60.
 - [x] Uma probe de New Game que chega sozinha ao capítulo 1 (2026-12-04):
       `PAD_SCRIPT="$(tools/ch1_pad_script.py)"`. O New Game passa o filme de
       abertura e a batalha do prólogo antes do menu com CHAPTER SELECT, e esse
@@ -116,8 +121,27 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       anisotrópico, os filtros de cor e a geração de quadros. Feito em tela
       cheia na batalha do forte (2026-12-07): resolução interna de x1 a x4
       e auto, SMAA, nitidez e anisotrópico 16, imagem e fps (veja Gráficos e
-      resolução, abaixo). Falta: MetalFX, FXAA, os filtros de cor e a geração de
-      quadros.
+      resolução, abaixo). 2026-12-08, em tela cheia com captura real da
+      tela: FXAA limpo; os filtros de cor (`PS3_LUT_PRESET=film`, vibrance,
+      contraste, vinheta) aplicados como pedido a 59,92 fps; o MetalFX
+      amplia (1280x804 -> 3022x1898), mas as duas capturas ficaram cobertas
+      por outra janela, então falta ver a imagem dele. A geração de quadros
+      ainda não roda neste jogo:
+  - Ela só existe no caminho antigo de apresentação; a thread de
+    apresentação, padrão neste port (`PS3RECOMP_RSX_PRESENT_THREAD=1`), a
+    pula sem aviso.
+  - A votação da câmera do toolkit não achou uma view-projection comum: o
+    Heavenly Sword manda uma matriz já multiplicada por objeto (a posição
+    sai de `c[268..271]` em 74 programas e de `c[280..283]` em 26, e
+    nenhuma dá uma câmera por quadro: campos de visão de 166 e 1 grau). Os
+    viewports dele mapeiam a profundidade do jeito do OpenGL (escala e
+    deslocamento 0,5), que a votação agora aceita, e
+    `PS3_FRAMEGEN_VOTE_MIN_W` tira dela o atlas de sombras de 1024x3072,
+    que vencia a cena.
+  - Próximo: a câmera tirada do próprio jogo (a projeção é montada em
+    `func_00A426E0`, veja vert+) entregue com
+    `rsx_draw_engine_framegen_camera`, e a interpolação levada para a
+    thread de apresentação.
 - [ ] Comparar algumas cenas com uma captura de referência (RPCS3 ou o
       console) para achar efeitos faltando.
 
@@ -170,7 +194,10 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
   - Tela cheia e borderless pegam o formato da tela por padrão
     (`PS3_ASPECT=auto`, também quando não definido, resolvido no
     `hs_defaults()`); janela e execução headless ficam em 16:9. Num painel
-    3024x1964 as faixas pretas em cima e embaixo sumiram.
+    3024x1964 as faixas pretas em cima e embaixo sumiram. A tela cheia do
+    macOS põe a janela abaixo do notch, então o auto usa a área segura da
+    tela (3024x1900 aqui, uma imagem de 1280x804); borderless usa a tela
+    inteira.
   - Abaixo de 16:9 todo alvo do motor fica `(16/9) / proporção` vezes mais
     alto (1280x831 a 3024:1964) e o HUD fica em 16:9 no meio, com o
     retângulo começando num pixel inteiro (um começo fracionário, 55,66,
@@ -277,6 +304,13 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       mostrou o quadro como ~14 ms de trabalho da própria thread principal
       mais ~3-4 ms esperando a cadeia de jobs; o giro caiu de ~2,8 para
       ~1,8 ms por quadro, parte dele virando espera numa fila de eventos.
+      2026-12-08, x3 sem janela, batalha do forte 200–300 s: os padrões
+      58,98 fps; `PS3RECOMP_SPURS_STORE_WAKE=1` 54,09, `SPURS_IDLE_MAX=0`
+      51,84, os dois 54,83 -- rejeitados. Sem janela o x3 fica tão perto
+      de 60 que o despertar dos jobs não é o que segura o x3 em tela cheia;
+      ali o drain da thread do RSX variou de 5 a 17 ms por quadro entre
+      execuções com as mesmas configurações (a carga da própria batalha), e
+      não com o filtro ligado.
 - [x] A thread do RSX mais leve (2026-12-07): a análise do fragment program
       guardada por programa em vez de refeita a cada draw, a arena de
       staging dimensionada pelo último commit em vez de dobrar a partir de
