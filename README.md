@@ -230,7 +230,10 @@ PPU running one frame ahead, English unless `PS3_LANG` says otherwise...).
 `PS3_ASPECT=21:9|32:9` renders a wider picture: the cameras see more to the
 sides at the same height and the HUD stays 16:9 in the middle. At 21:9 it
 cost no measurable fps in the fort battle (still being checked in a window
-and at 32:9, see the [ROADMAP](ROADMAP.md)).
+and at 32:9, see the [ROADMAP](ROADMAP.md)). Narrower shapes (16:10, 4:3, a
+MacBook's 3024:1964) are vert+: the picture fills the height and the cameras
+see more above and below. Fullscreen takes the screen's shape by default
+(`PS3_ASPECT=auto`); a window stays 16:9.
 `PS3_RES_SCALE` (x1 to x4) keeps the game's small reduction targets and its
 2560x1440 scene at sizes that hold the picture and the speed
 (`PS3_RES_SCALE_SMALL=native` and `PS3_RES_SCALE_BIG=fit`, both default):

@@ -77,7 +77,8 @@ static int quit_signal_take(void);   /* SIGINT/SIGTERM asked to quit (below) */
  * -----------------------------------------------------------------------*/
 extern "C" {
 uint32_t ppu_load_elf(const char* path);      /* ELF -> guest RAM, returns entry OPD */
-extern "C" void hs_apply_aspect(void);       /* aspect.cpp: PS3_ASPECT (hor+) */
+extern "C" void hs_apply_aspect(void);       /* aspect.cpp: PS3_ASPECT (hor+, vert+) */
+extern "C" int  rsx_metal_screen_px(unsigned* w, unsigned* h);   /* toolkit: PS3_ASPECT=auto */
 void     ppu_recomp_register(void);           /* generated: lifted table -> address map */
 void     ppu_hle_init(void);                  /* firmware import NID -> HLE handler */
 void     ppu_sysprx_register(void);           /* boot-critical CRT (sys_initialize_tls, ...) */
@@ -621,6 +622,31 @@ static void hs_defaults(void)
      *     a twentieth as often, as the jobs it polls for finish sooner. */
     setenv("PS3RECOMP_SPURS_READY_NOLOCK", "1", 0);
     setenv("PS3RECOMP_SPU_TASK_POOL", "1", 0);
+    /* PS3_ASPECT=auto (also unset)  fullscreen and borderless take the shape
+     *     of the screen they fill: a MacBook's 3024x1964 panel (1.54:1) gets
+     *     vert+ (the picture fills the height, the cameras see more above
+     *     and below, the HUD stays 16:9 in the middle) instead of black bars
+     *     above and below; an ultrawide gets hor+. A window and a headless
+     *     run keep 16:9. Resolved here, before the Metal backend and
+     *     aspect.cpp read it (2026-12-08, vplus2 probe at 3024:1964). */
+    {
+        const char* a = getenv("PS3_ASPECT");
+        if (!a || !*a || !strcmp(a, "auto")) {
+            const char* m = getenv("PS3_WINDOW_MODE");
+            const char* hl = getenv("PS3RECOMP_METAL_HEADLESS");
+            const bool whole = m && (!strcmp(m, "fullscreen") || !strcmp(m, "borderless") || !strcmp(m, "native"));
+            const bool headless = hl && *hl && *hl != '0';
+            unsigned w = 0, h = 0;
+            if (whole && !headless && rsx_metal_screen_px(&w, &h)) {
+                char b[32];
+                snprintf(b, sizeof b, "%u:%u", w, h);
+                setenv("PS3_ASPECT", b, 1);
+                fprintf(stderr, "[hs] PS3_ASPECT=auto: %s, the screen's shape\n", b);
+            } else {
+                unsetenv("PS3_ASPECT");
+            }
+        }
+    }
 }
 
 int main(int argc, char** argv)

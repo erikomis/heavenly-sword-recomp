@@ -1,9 +1,12 @@
 /*
- * PS3_ASPECT=21:9|32:9|<w>:<h>|<w>x<h>|<ratio>: Heavenly Sword's cameras
- * built for a wider picture, hor+ (the vertical field of view kept, the
- * horizontal one wider). The toolkit's Metal backend renders every target
- * that much wider (anamorphic) and presents the wide image; this is the
- * game's half. Unset, 16:9 or anything out of range leaves the game alone.
+ * PS3_ASPECT=21:9|32:9|16:10|4:3|<w>:<h>|<w>x<h>|<ratio>: Heavenly Sword's
+ * cameras built for another shape of screen. Wider than 16:9 is hor+ (the
+ * vertical field of view kept, the horizontal one wider); narrower is vert+
+ * (the horizontal one kept, the vertical one taller: a MacBook's 16:10 or
+ * 3024x1964 panel filled without bars above and below). The toolkit's Metal
+ * backend renders every target that much wider or taller (anamorphic) and
+ * presents that image; this is the game's half. Unset, 16:9 or anything out
+ * of range (8:9 to 64:9) leaves the game alone.
  *
  * Found 2026-12-04 (static reading of the EBOOT and the lift):
  *  - The rendered view's projection takes its aspect from the current render
@@ -22,6 +25,14 @@
  *    the 9.0 at 0x00EEFAE8 and the 9/16 at 0x00EEFDB4 (authored horizontal
  *    fov to vertical) are left alone too.
  * Every slot is checked against this EBOOT's bytes before any is written.
+ *
+ * Vert+ (2026-12-08): the aspect at ctx+0xD0 alone would squeeze the 16:9
+ * view's width into the narrower screen, so the projection (0x00A426E0) and
+ * the frustum (0x00A5948C) also get the tangent of their vertical half-angle
+ * divided by k (hs_aspect_tan, lift hooks after each one's tanf): the same
+ * horizontal extent as 16:9, 1/k times the vertical. Only for the main
+ * view's aspect, so other projections keep theirs. The on-screen tests'
+ * slots stay 16:9: they bound the width, which vert+ keeps.
  */
 #include <cmath>
 #include <cstdint>
@@ -47,18 +58,31 @@ static void aspect_parse(void)
     else if (sscanf(e, "%ux%u", &w, &h) == 2 && w && h) a = (double)w / (double)h;
     else { char* end = nullptr; a = strtod(e, &end); if (!end || *end) a = 0.0; }
     const double k = a / (16.0 / 9.0);
-    if (!(k > 1.001 && k <= 4.0)) return;   /* 16:9 or nonsense: the backend says which */
+    if (!(k >= 0.5 && k <= 4.0) || std::fabs(k - 1.0) <= 0.001) return;   /* 16:9 or nonsense: the backend says which */
     s_aspect = a;
     s_k = k;
 }
 
 /* The lift hook in func_00732378: the render target's width / height, widened
- * when it is the 16:9 of the main view (other viewports keep theirs). */
+ * (vert+: narrowed) when it is the 16:9 of the main view (other viewports keep
+ * theirs). */
 extern "C" double hs_aspect_camera(double a)
 {
     aspect_parse();
     if (s_k == 1.0 || std::fabs(a - 16.0 / 9.0) > 1e-3) return a;
     return (double)(float)(a * s_k);
+}
+
+/* The lift hooks after the projection's and the frustum's tanf: vert+ only, and
+ * only for the aspect hs_aspect_camera gave the main view; t is the tangent of
+ * the vertical half-angle, a the aspect it is built with. */
+extern "C" double hs_aspect_tan(double t, double a)
+{
+    aspect_parse();
+    if (!(s_k < 1.0)) return t;
+    static const float main_a = (float)((double)(float)(16.0 / 9.0) * s_k);
+    if (std::fabs(a - (double)main_a) > 1e-3) return t;
+    return (double)(float)(t / s_k);
 }
 
 static uint32_t rd32(uint32_t ea)
@@ -78,6 +102,10 @@ extern "C" void hs_apply_aspect(void)
 {
     aspect_parse();
     if (s_k == 1.0 || !vm_base) return;
+    if (s_k < 1.0) {
+        fprintf(stderr, "[patch] PS3_ASPECT: cameras at %.4f (vert+, %.4fx as tall)\n", s_aspect, 1.0 / s_k);
+        return;
+    }
     struct Slot { uint32_t ea, expect; float value; };
     const float nine_a = (float)(9.0 * s_aspect);
     const Slot slots[] = {

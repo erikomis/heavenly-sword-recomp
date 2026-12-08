@@ -8864,7 +8864,7 @@ index b6bf0704..cad371dc 100644
  #ifdef __cplusplus
  }
 diff --git a/libs/video/rsx_metal_backend.m b/libs/video/rsx_metal_backend.m
-index 5dc2cfdd..73b4bc5f 100644
+index 5dc2cfdd..a5edb2cc 100644
 --- a/libs/video/rsx_metal_backend.m
 +++ b/libs/video/rsx_metal_backend.m
 @@ -52,16 +52,44 @@
@@ -8916,7 +8916,7 @@ index 5dc2cfdd..73b4bc5f 100644
  #include "metal_frame_rate.h"
  #include <stdatomic.h>
  #include <dlfcn.h>
-@@ -111,6 +139,130 @@
+@@ -111,6 +139,148 @@
  static u32                 s_width  = 1280;
  static u32                 s_height = 720;
  
@@ -8950,6 +8950,12 @@ index 5dc2cfdd..73b4bc5f 100644
 + * 16:9 or anything narrower is the old path exactly: s_res_sx == s_res_sy ==
 + * s_res_scale. */
 +static float s_aspect_k = 1.0f;
++/* Vert+ (an aspect below 16:9, k < 1: 16:10, 3:2, 4:3): the targets are
++ * 1/k times taller instead, the game draws a taller view into the same clip
++ * space (the port's vert+ projection patch) and the HUD keeps 16:9 in the
++ * middle, with bars above and below on overlay-only frames.
++ * s_aspect_kx/_ky: how much wider and how much taller (1 for the other). */
++static float s_aspect_kx = 1.0f, s_aspect_ky = 1.0f;
 +static float s_res_sx = 1.0f, s_res_sy = 1.0f;
 +static int   s_res_scaled;            /* s_res_sx or s_res_sy is not 1 */
 +static int   s_eng_hud_pin;           /* the draws being recorded are the game's HUD */
@@ -8965,12 +8971,14 @@ index 5dc2cfdd..73b4bc5f 100644
 +}
 +static void res_axes_update(void)     /* PS3_ASPECT: after s_res_scale or s_aspect_k changes */
 +{
-+    s_res_sx = s_res_scale * s_aspect_k;
-+    s_res_sy = s_res_scale;
++    s_aspect_kx = s_aspect_k > 1.0f ? s_aspect_k : 1.0f;
++    s_aspect_ky = s_aspect_k < 1.0f ? 1.0f / s_aspect_k : 1.0f;   /* vert+ */
++    s_res_sx = s_res_scale * s_aspect_kx;
++    s_res_sy = s_res_scale * s_aspect_ky;
 +    s_res_scaled = (s_res_sx != 1.0f || s_res_sy != 1.0f);
 +}
-+/* PS3_ASPECT: aspect / (16/9) when wider than 16:9 (up to 64:9), else 1;
-+ * one line for anything that is not an aspect. */
++/* PS3_ASPECT: aspect / (16/9), from 8:9 (vert+, below 1) up to 64:9 (hor+);
++ * 1 at 16:9; one line for anything that is not an aspect. */
 +static float aspect_from(const char* e)
 +{
 +    if (!e || !*e) return 1.0f;
@@ -8980,17 +8988,27 @@ index 5dc2cfdd..73b4bc5f 100644
 +    else if (sscanf(e, "%ux%u", &w, &h) == 2 && w && h) a = (double)w / (double)h;
 +    else { char* end = NULL; a = strtod(e, &end); if (!end || *end) a = 0.0; }
 +    const double k = a / (16.0 / 9.0);
-+    if (!(k >= 0.999 && k <= 4.0)) {
-+        fprintf(stderr, "[RSX metal] PS3_ASPECT=%s: expected 16:9 up to 64:9 (21:9, 32:9, 2.39); 16:9\n", e);
++    if (!(k >= 0.5 && k <= 4.0)) {
++        fprintf(stderr, "[RSX metal] PS3_ASPECT=%s: expected 8:9 up to 64:9 (4:3, 16:10, 21:9, 32:9, 2.39); 16:9\n", e);
 +        return 1.0f;
 +    }
-+    return k > 1.001 ? (float)k : 1.0f;
++    return (k > 1.001 || k < 0.999) ? (float)k : 1.0f;
 +}
 +/* PS3_ASPECT: the guest's width at the wide picture's shape (the window's
 + * and a host surface's), s_width without it. */
 +static u32 aspect_w(u32 w)
 +{
-+    return s_aspect_k == 1.0f ? w : (u32)floorf((float)w * s_aspect_k + 0.5f);
++    return s_aspect_kx == 1.0f ? w : (u32)floorf((float)w * s_aspect_kx + 0.5f);
++}
++/* PS3_ASPECT vert+: the guest's height at the tall picture's shape. */
++static u32 aspect_h(u32 h)
++{
++    return s_aspect_ky == 1.0f ? h : (u32)floorf((float)h * s_aspect_ky + 0.5f);
++}
++/* PS3_ASPECT: v at the session's scale alone (the 16:9 HUD's pixels). */
++static u32 res_s(u32 v)
++{
++    return s_res_scale == 1.0f ? v : (u32)floorf((float)v * s_res_scale + 0.5f);
 +}
 +/* PS3_RES_SCALE=auto: the largest quarter step whose picture still fits the
 + * w x h pixels it is shown in (the guest's gw x gh, aspect kept), 1..4. A
@@ -9047,7 +9065,7 @@ index 5dc2cfdd..73b4bc5f 100644
  /* Host-surface mode (PS3RECOMP_HOST_SURFACES, see rsx_host_surface.h): no
   * window and no NSApplication in this process; frames go into IOSurfaces a
   * launcher process owns and shows in its own window, which outlives this
-@@ -575,8 +727,8 @@ static int create_depth(void)
+@@ -575,8 +745,8 @@ static int create_depth(void)
  {
      MTLTextureDescriptor* td =
          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTL_DEPTH_FORMAT
@@ -9058,7 +9076,7 @@ index 5dc2cfdd..73b4bc5f 100644
                                                         mipmapped:NO];
      td.usage       = MTLTextureUsageRenderTarget;
      td.storageMode = MTLStorageModePrivate;
-@@ -590,8 +742,8 @@ static int create_offscreen(void)
+@@ -590,8 +760,8 @@ static int create_offscreen(void)
  {
      MTLTextureDescriptor* td =
          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
@@ -9069,7 +9087,7 @@ index 5dc2cfdd..73b4bc5f 100644
                                                         mipmapped:NO];
      td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
      s_offscreen = [s_dev newTextureWithDescriptor:td];
-@@ -861,6 +1013,162 @@ - (void)quit:(id)sender
+@@ -861,6 +1031,162 @@ - (void)quit:(id)sender
  @end
  static RsxQuitTarget* s_quit_target;
  
@@ -9232,7 +9250,7 @@ index 5dc2cfdd..73b4bc5f 100644
  static int create_window_impl(const char* title)
  {
      [NSApplication sharedApplication];
-@@ -878,16 +1186,65 @@ static int create_window_impl(const char* title)
+@@ -878,16 +1204,65 @@ static int create_window_impl(const char* title)
          [appItem setSubmenu:appMenu];
          [NSApp setMainMenu:bar];
      }
@@ -9249,7 +9267,7 @@ index 5dc2cfdd..73b4bc5f 100644
  
      /* PS3RECOMP_METAL_WINDOW=<w>x<h>: initial content size in points (default: the game's size). */
 -    NSRect frame = NSMakeRect(0, 0, (CGFloat)s_width, (CGFloat)s_height);
-+    NSRect frame = NSMakeRect(0, 0, (CGFloat)aspect_w(s_width), (CGFloat)s_height);   /* PS3_ASPECT: the wide shape */
++    NSRect frame = NSMakeRect(0, 0, (CGFloat)aspect_w(s_width), (CGFloat)aspect_h(s_height));   /* PS3_ASPECT: the wide (tall) shape */
 +    /* The window's options (see above); none set leaves everything below as
 +     * it was. */
 +    int mode = WM_WINDOWED, sized = 0;
@@ -9300,7 +9318,7 @@ index 5dc2cfdd..73b4bc5f 100644
          initWithContentRect:frame
                    styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                               NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
-@@ -897,7 +1254,31 @@ static int create_window_impl(const char* title)
+@@ -897,7 +1272,31 @@ static int create_window_impl(const char* title)
      window_close_observer_start(s_window);
  
      [s_window setTitle:[NSString stringWithUTF8String:(title ? title : "ps3recomp")]];
@@ -9332,12 +9350,12 @@ index 5dc2cfdd..73b4bc5f 100644
  
      /* A window handed over by the executable that spawned this one (see
       * rsx_metal_backend_export_window_state): open where it was. */
-@@ -913,13 +1294,44 @@ static int create_window_impl(const char* title)
+@@ -913,13 +1312,44 @@ static int create_window_impl(const char* title)
      s_layer.device          = s_dev;
      s_layer.pixelFormat     = MTLPixelFormatBGRA8Unorm;
      s_layer.framebufferOnly = YES;
 -    s_layer.drawableSize    = CGSizeMake((CGFloat)s_width, (CGFloat)s_height);
-+    s_layer.drawableSize    = CGSizeMake((CGFloat)aspect_w(s_width), (CGFloat)s_height);   /* PS3_ASPECT */
++    s_layer.drawableSize    = CGSizeMake((CGFloat)aspect_w(s_width), (CGFloat)aspect_h(s_height));   /* PS3_ASPECT */
 +    /* PS3_VSYNC=0: present without waiting for the display. */
 +    int vsync = 1;
 +    { const char* e = getenv("PS3_VSYNC");
@@ -9378,7 +9396,7 @@ index 5dc2cfdd..73b4bc5f 100644
      [s_window makeKeyAndOrderFront:nil];
      [NSApp activateIgnoringOtherApps:YES];
      if (was_fullscreen) [s_window toggleFullScreen:nil];
-@@ -928,8 +1340,19 @@ static int create_window_impl(const char* title)
+@@ -928,8 +1358,19 @@ static int create_window_impl(const char* title)
       * executable keeps the state it had); the picture is letterboxed as in a resized window. */
      {
          const char* fs = getenv("PS3RECOMP_FULLSCREEN");
@@ -9399,7 +9417,7 @@ index 5dc2cfdd..73b4bc5f 100644
      return 0;
  }
  
-@@ -940,13 +1363,17 @@ static int create_window_impl(const char* title)
+@@ -940,13 +1381,17 @@ static int create_window_impl(const char* title)
   * in the same place instead of centred at the default size. */
  void rsx_metal_backend_export_window_state(void)
  {
@@ -9418,7 +9436,7 @@ index 5dc2cfdd..73b4bc5f 100644
          fullscreen = ([s_window styleMask] & NSWindowStyleMaskFullScreen) != 0;
      };
      if ([NSThread isMainThread]) read_state();
-@@ -968,6 +1395,59 @@ static int create_window(const char* title)
+@@ -968,6 +1413,84 @@ static int create_window(const char* title)
      });
      return result;
  }
@@ -9439,7 +9457,7 @@ index 5dc2cfdd..73b4bc5f 100644
 +    const CGFloat b = scr.backingScaleFactor > 0 ? scr.backingScaleFactor : 1.0;
 +    const char* m = getenv("PS3_WINDOW_MODE");
 +    const int whole = m && (!strcmp(m, "fullscreen") || !strcmp(m, "native") || !strcmp(m, "borderless"));
-+    const double gw = (double)aspect_w(s_width), gh = (double)s_height;
++    const double gw = (double)aspect_w(s_width), gh = (double)aspect_h(s_height);
 +    CGFloat w, h;
 +    if (whole) {
 +        w = scr.frame.size.width; h = scr.frame.size.height;
@@ -9475,10 +9493,35 @@ index 5dc2cfdd..73b4bc5f 100644
 +    dispatch_sync(dispatch_get_main_queue(), ^{ k = res_scale_auto_impl(); });
 +    return k;
 +}
++/* For a port's PS3_ASPECT=auto, resolved before the backend and the port's
++ * camera patch read PS3_ASPECT: the size in pixels of the screen a
++ * fullscreen window would fill (PS3_DISPLAY's, else the main one). 1 with
++ * *w and *h set, 0 without a screen. */
++int rsx_metal_screen_px(unsigned* w, unsigned* h)
++{
++    __block int ok = 0;
++    void (^q)(void) = ^{
++        @autoreleasepool {
++            const char* why = "main screen";
++            NSScreen* scr = wm_pick_screen(&why);
++            if (!scr) scr = [NSScreen mainScreen];
++            if (!scr) return;
++            const CGFloat b = scr.backingScaleFactor > 0 ? scr.backingScaleFactor : 1.0;
++            const double pw = floor(scr.frame.size.width * b + 0.5), ph = floor(scr.frame.size.height * b + 0.5);
++            if (pw < 1.0 || ph < 1.0) return;
++            *w = (unsigned)pw; *h = (unsigned)ph;
++            ok = 1;
++        }
++    };
++    if ([NSThread isMainThread]) q(); else dispatch_sync(dispatch_get_main_queue(), q);
++    return ok;
++}
++#else
++int rsx_metal_screen_px(unsigned* w, unsigned* h) { (void)w; (void)h; return 0; }
  #endif
  
  static int create_placeholders(void)
-@@ -2584,6 +3064,14 @@ static void release_surfaces(void)
+@@ -2584,6 +3107,14 @@ static void release_surfaces(void)
  static u32 s_eng_obj_free[ENG_MAX_OBJECTS];
  static u32 s_eng_obj_free_count;
  static u8 s_eng_obj_retired[ENG_MAX_OBJECTS];
@@ -9493,7 +9536,7 @@ index 5dc2cfdd..73b4bc5f 100644
  
  typedef struct {
      id<MTLRenderPipelineState> pso;
-@@ -2626,6 +3114,7 @@ static void release_surfaces(void)
+@@ -2626,6 +3157,7 @@ static void release_surfaces(void)
      MTLPrimitiveType topology;
      u32 vb_off, stride, vertex_count;
      u32 ib_off, index_count;
@@ -9501,7 +9544,7 @@ index 5dc2cfdd..73b4bc5f 100644
      u32 vs_cb_off, vs_cb_bytes;
      u32 ps_cb_off, ps_cb_bytes;
      u32 tex[RSX_BE_MAX_TEXTURES];
-@@ -2646,11 +3135,20 @@ static void release_surfaces(void)
+@@ -2646,11 +3178,20 @@ static void release_surfaces(void)
  } EngRecord;
  
  static EngRecord s_eng_rec[ENG_MAX_RECORDS];
@@ -9522,7 +9565,7 @@ index 5dc2cfdd..73b4bc5f 100644
  /* The staging arena is the contents of a shared MTLBuffer, handed to the
   * command buffer that reads it instead of being copied into a new one at
   * every commit. A committed arena goes back to this pool when the GPU has
-@@ -2660,6 +3158,7 @@ static void release_surfaces(void)
+@@ -2660,6 +3201,7 @@ static void release_surfaces(void)
  static pthread_mutex_t s_eng_stage_pool_lock = PTHREAD_MUTEX_INITIALIZER;
  enum { ENG_STAGE_POOL_KEEP = 8 };
  
@@ -9530,7 +9573,7 @@ index 5dc2cfdd..73b4bc5f 100644
  /* What the bind_* calls have accumulated for the next draw. */
  static EngRecord s_eng_pending;
  
-@@ -2671,6 +3170,9 @@ static void release_surfaces(void)
+@@ -2671,6 +3213,9 @@ static void release_surfaces(void)
  /* depth_as_color's passes: [0] A8R8G8B8 bytes into RGBA8, [1] DEPTH16 into R16. */
  static id<MTLRenderPipelineState> s_eng_depth_color_pso[2];
  static int                        s_eng_depth_color_failed;
@@ -9540,7 +9583,7 @@ index 5dc2cfdd..73b4bc5f 100644
  static id<MTLSamplerState>        s_eng_point_sampler;
  static id<MTLSamplerState>        s_eng_linear_sampler;   /* FXAA's taps */
  /* Rectangle clears (eng_encode_clear_rect): a colour pipeline per target
-@@ -2718,10 +3220,31 @@ static void release_surfaces(void)
+@@ -2718,10 +3263,31 @@ static void release_surfaces(void)
  static MTLPixelFormat             s_eng_smaa_blend_fmt;
  static id<MTLTexture>             s_eng_smaa_area, s_eng_smaa_search;
  static id<MTLTexture>             s_eng_smaa_edges, s_eng_smaa_weights, s_eng_smaa_out;
@@ -9576,7 +9619,7 @@ index 5dc2cfdd..73b4bc5f 100644
  
  static float eng_sharpen_from(const char* e)
  {
-@@ -2742,8 +3265,175 @@ static float eng_contrast_from(const char* e)
+@@ -2742,8 +3308,175 @@ static float eng_contrast_from(const char* e)
      return !(v > 0.0) ? 1.0f : v < 0.5 ? 0.5f : v > 1.5 ? 1.5f : (float)v;
  }
  
@@ -9752,7 +9795,7 @@ index 5dc2cfdd..73b4bc5f 100644
      if (s_eng_fxaa < 0) {
          const char* e = getenv("PS3_AA");
          s_eng_fxaa = (e && !strcasecmp(e, "fxaa"));
-@@ -2769,6 +3459,56 @@ static void eng_post_options(void)
+@@ -2769,6 +3502,56 @@ static void eng_post_options(void)
                  (double)s_eng_vibrance, (double)s_eng_contrast, s_eng_upscale ? "MetalFX" : "off");
  }
  
@@ -9809,7 +9852,7 @@ index 5dc2cfdd..73b4bc5f 100644
  static NSString* const kEngHelperMSL = @
  "#include <metal_stdlib>\n"
  "using namespace metal;\n"
-@@ -2929,6 +3669,77 @@ static void eng_post_options(void)
+@@ -2929,6 +3712,77 @@ static void eng_post_options(void)
  "    return src.read(uint2(i.pos.xy));\n"   /* 1:1, top-left region */
  "}\n";
  
@@ -9887,7 +9930,7 @@ index 5dc2cfdd..73b4bc5f 100644
  /* depth_as_color's passes. Their own library: they need 64-bit integers, and
   * a device that cannot build it loses only this path, not the helpers above.
   * The value is round(d * (2^bits - 1)) taken exactly, as the engine's
-@@ -2964,6 +3775,46 @@ static void eng_post_options(void)
+@@ -2964,6 +3818,46 @@ static void eng_post_options(void)
  "    return float4(float(eng_depth_round(src.read(uint2(i.pos.xy)), 16u)) / 65535.0, 0.0, 0.0, 1.0);\n"
  "}\n";
  
@@ -9934,7 +9977,7 @@ index 5dc2cfdd..73b4bc5f 100644
  static u32 eng_obj_add(id<MTLTexture> t)
  {
      if (!t) return 0;
-@@ -2975,6 +3826,8 @@ static u32 eng_obj_add(id<MTLTexture> t)
+@@ -2975,6 +3869,8 @@ static u32 eng_obj_add(id<MTLTexture> t)
          slot = s_eng_obj_count++;
      }
      s_eng_obj[slot] = t;
@@ -9943,7 +9986,7 @@ index 5dc2cfdd..73b4bc5f 100644
      return slot + 1;
  }
  
-@@ -2983,12 +3836,119 @@ static u32 eng_obj_add(id<MTLTexture> t)
+@@ -2983,12 +3879,119 @@ static u32 eng_obj_add(id<MTLTexture> t)
      return (handle && handle <= s_eng_obj_count) ? s_eng_obj[handle - 1] : nil;
  }
  
@@ -10063,7 +10106,7 @@ index 5dc2cfdd..73b4bc5f 100644
      for (u32 i = 0; i < s_eng_obj_count; ++i) {
          if (!s_eng_obj_retired[i]) continue;
          s_eng_obj_retired[i] = 0;
-@@ -3041,12 +4001,14 @@ static MTLPixelFormat eng_pixel_format(rsx_be_format f)
+@@ -3041,12 +4044,14 @@ static MTLPixelFormat eng_pixel_format(rsx_be_format f)
  {
      id<MTLBuffer> buf = nil;
      pthread_mutex_lock(&s_eng_stage_pool_lock);
@@ -10084,7 +10127,7 @@ index 5dc2cfdd..73b4bc5f 100644
      pthread_mutex_unlock(&s_eng_stage_pool_lock);
      if (!buf) buf = [s_dev newBufferWithLength:cap options:MTLResourceStorageModeShared];
      return buf;
-@@ -3054,11 +4016,15 @@ static MTLPixelFormat eng_pixel_format(rsx_be_format f)
+@@ -3054,11 +4059,15 @@ static MTLPixelFormat eng_pixel_format(rsx_be_format f)
  
  static void eng_stage_buffer_release(id<MTLBuffer> buf)
  {
@@ -10102,7 +10145,7 @@ index 5dc2cfdd..73b4bc5f 100644
  }
  
  /* The committed command buffer owns the arena from here; recording starts
-@@ -3073,6 +4039,21 @@ static void eng_stage_hand_off(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -3073,6 +4082,21 @@ static void eng_stage_hand_off(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
      s_eng_stage_buf = nil;
      s_eng_stage = NULL;
      s_eng_stage_cap = 0;
@@ -10124,7 +10167,7 @@ index 5dc2cfdd..73b4bc5f 100644
  }
  
  static int eng_stage_reserve(u32 bytes, u32* out_off)
-@@ -3086,7 +4067,13 @@ static int eng_stage_reserve(u32 bytes, u32* out_off)
+@@ -3086,7 +4110,13 @@ static int eng_stage_reserve(u32 bytes, u32* out_off)
          return eng_stage_reserve(bytes, out_off);
      }
      if (start + bytes > s_eng_stage_cap) {
@@ -10138,7 +10181,7 @@ index 5dc2cfdd..73b4bc5f 100644
          while (start + bytes > cap) cap *= 2u;
          /* A pool of its own: the caller is the FIFO walker, a PPU host thread
           * with no autorelease pool, and the driver's -contents autoreleases
-@@ -3203,10 +4190,15 @@ static void eng_shutdown(void* user)
+@@ -3203,10 +4233,15 @@ static void eng_shutdown(void* user)
      for (u32 i = 0; i < s_eng_samp_count; i++) s_eng_samp[i].samp = nil;
      s_eng_obj_count = s_eng_obj_free_count = 0;
      memset(s_eng_obj_retired, 0, sizeof s_eng_obj_retired);
@@ -10154,7 +10197,7 @@ index 5dc2cfdd..73b4bc5f 100644
      pthread_mutex_lock(&s_eng_stage_pool_lock);
      [s_eng_stage_pool removeAllObjects];
      pthread_mutex_unlock(&s_eng_stage_pool_lock);
-@@ -3215,6 +4207,8 @@ static void eng_shutdown(void* user)
+@@ -3215,6 +4250,8 @@ static void eng_shutdown(void* user)
      s_eng_depth_pso = nil;
      s_eng_depth_color_pso[0] = s_eng_depth_color_pso[1] = nil;
      s_eng_depth_color_failed = 0;
@@ -10163,7 +10206,7 @@ index 5dc2cfdd..73b4bc5f 100644
      for (u32 k = 0; k < s_eng_clear_pso_count; k++) s_eng_clear_pso[k].pso = nil;
      s_eng_clear_pso_count = 0;
      for (u32 k = 0; k < 4; k++) s_eng_clear_ds[k] = nil;
-@@ -3227,8 +4221,14 @@ static void eng_shutdown(void* user)
+@@ -3227,8 +4264,14 @@ static void eng_shutdown(void* user)
      s_eng_smaa_edge_pso = s_eng_smaa_weight_pso = s_eng_smaa_blend_pso = nil;
      s_eng_smaa_area = s_eng_smaa_search = nil;
      s_eng_smaa_edges = s_eng_smaa_weights = s_eng_smaa_out = nil;
@@ -10180,7 +10223,7 @@ index 5dc2cfdd..73b4bc5f 100644
      s_eng_active = 0;
      s_eng_encoding_failed = 0;
      s_eng_checked_completed = 0;
-@@ -3324,14 +4324,27 @@ static void eng_texture_upload_3d(void* user, u32 handle, u32 z, u32 mip,
+@@ -3324,14 +4367,27 @@ static void eng_texture_upload_3d(void* user, u32 handle, u32 z, u32 mip,
         bytesPerImage:(NSUInteger)row_bytes * rows];
  }
  
@@ -10209,7 +10252,7 @@ index 5dc2cfdd..73b4bc5f 100644
                                                         mipmapped:NO];
      /* PixelFormatView because a unit sampling this target wears its own
       * TEXTURE_CONTROL1 crossbar as a view swizzle. */
-@@ -3339,10 +4352,20 @@ static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -3339,10 +4395,20 @@ static u32 eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32 h,
                 MTLTextureUsagePixelFormatView;
      id<MTLTexture> t = [s_dev newTextureWithDescriptor:td];
      if (!t) return 0;
@@ -10232,7 +10275,7 @@ index 5dc2cfdd..73b4bc5f 100644
  }
  
  static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
-@@ -3365,7 +4388,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
+@@ -3365,7 +4431,7 @@ static u32 eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
                                   swizzle:MTLTextureSwizzleChannelsMake(
                                               swizzle_sel(sel[1]), swizzle_sel(sel[2]),
                                               swizzle_sel(sel[3]), swizzle_sel(sel[0]))];
@@ -10241,7 +10284,7 @@ index 5dc2cfdd..73b4bc5f 100644
      if (!handle) return 0;
      s_eng_view[s_eng_view_count].surface = surface;
      s_eng_view[s_eng_view_count].remap   = remap;
-@@ -3389,7 +4412,8 @@ static u32 eng_color_snapshot(void* user, u32 surface)
+@@ -3389,7 +4455,8 @@ static u32 eng_color_snapshot(void* user, u32 surface)
                           width:[src width] height:[src height] mipmapped:NO];
      td.storageMode = MTLStorageModePrivate;
      td.usage = MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
@@ -10251,7 +10294,7 @@ index 5dc2cfdd..73b4bc5f 100644
      if (!copy) { s_eng_dropped++; return 0; }
      EngRecord* r = &s_eng_rec[s_eng_rec_count++];
      memset(r, 0, sizeof *r);
-@@ -3403,23 +4427,26 @@ static u32 eng_depth_target_create(void* user, u32 w, u32 h)
+@@ -3403,23 +4470,26 @@ static u32 eng_depth_target_create(void* user, u32 w, u32 h)
  {
      (void)user;
      if (!s_dev || !w || !h) return 0;
@@ -10282,7 +10325,7 @@ index 5dc2cfdd..73b4bc5f 100644
      if (!eng_obj(depth) || !s_eng_helper_lib) return 0;
      if (!eng_record_room()) return 0;
      if (!s_eng_depth_pso) {
-@@ -3440,7 +4467,7 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -3440,7 +4510,7 @@ static u32 eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
                                                             width:w height:h
                                                         mipmapped:NO];
      td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -10291,7 +10334,7 @@ index 5dc2cfdd..73b4bc5f 100644
      if (!dst) return 0;
  
      EngRecord* r = &s_eng_rec[s_eng_rec_count++];
-@@ -3470,12 +4497,48 @@ static u32 eng_depth_snapshot_into(void* user, u32 depth, u32 dst)
+@@ -3470,12 +4540,48 @@ static u32 eng_depth_snapshot_into(void* user, u32 depth, u32 dst)
      return dst;
  }
  
@@ -10341,7 +10384,7 @@ index 5dc2cfdd..73b4bc5f 100644
          return 0;
      if (!eng_record_room()) return 0;
      static const MTLPixelFormat formats[2] = { MTLPixelFormatRGBA8Unorm, MTLPixelFormatR16Unorm };
-@@ -3544,6 +4607,22 @@ static u32 eng_depth_as_color(void* user, u32 depth, u32 w, u32 h, u32 rsx_fmt)
+@@ -3544,6 +4650,22 @@ static u32 eng_depth_as_color(void* user, u32 depth, u32 w, u32 h, u32 rsx_fmt)
      return fn;
  }
  
@@ -10364,7 +10407,7 @@ index 5dc2cfdd..73b4bc5f 100644
  static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_hlsl,
                                 const rsx_be_render_state* rs,
                                 const rsx_vertex_layout_plan* layout,
-@@ -3555,10 +4634,13 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -3555,10 +4677,13 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
      if (!rt_count) rt_count = 1;
      if (rt_count > RSX_BE_MAX_COLOR_TARGETS) rt_count = RSX_BE_MAX_COLOR_TARGETS;
      if (s_eng_pipe_count >= ENG_MAX_PIPES) return 0;
@@ -10378,7 +10421,7 @@ index 5dc2cfdd..73b4bc5f 100644
  
      /* Attribute index is the layout SLOT, not the guest's ATTRn number.
       * glslang numbers an HLSL input struct's members in DECLARATION order --
-@@ -3639,6 +4721,13 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
+@@ -3639,6 +4764,13 @@ static u32 eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_h
                  [[err localizedDescription] UTF8String]);
          return 0;
      }
@@ -10392,7 +10435,7 @@ index 5dc2cfdd..73b4bc5f 100644
  
      /* Depth and stencil are pipeline state in D3D12 and an encoder object in
       * Metal, so the engine's render state splits here rather than upstream. */
-@@ -3785,17 +4874,36 @@ static void eng_bind_targets(void* user, const u32* surfaces, u32 count,
+@@ -3785,17 +4917,36 @@ static void eng_bind_targets(void* user, const u32* surfaces, u32 count,
  static void eng_bind_pipeline(void* user, u32 pipeline)
  { (void)user; s_eng_pending.pipeline = pipeline; }
  
@@ -10431,10 +10474,20 @@ index 5dc2cfdd..73b4bc5f 100644
      s_eng_pending.ps_cb_bytes = bytes;
  }
  
-@@ -3819,9 +4927,29 @@ static void eng_bind_vertex_textures(void* user, const u32* textures,
+@@ -3819,9 +4970,41 @@ static void eng_bind_vertex_textures(void* user, const u32* textures,
      }
  }
  
++/* PS3_ASPECT vert+: the HUD target's height in guest pixels, the 16:9 of
++ * its width (set_hud gives the width alone; 1280 -> 720). */
++static u32 eng_hud_h(void) { return (s_eng_hud_w * 9u + 8u) / 16u; }
++/* PS3_ASPECT: where the HUD's 16:9 rectangle starts in the wide (tall)
++ * target, in whole target pixels, so its viewport, scissor and the bars
++ * beside it agree: a fractional start (vert+ at 3024:1964: 55.66) left the
++ * row between the scissor's edge and the viewport's black. */
++static u32 eng_hud_off_x(void) { return (res_px_x(s_eng_hud_w) - res_s(s_eng_hud_w)) / 2u; }
++static u32 eng_hud_off_y(void) { return (res_px(eng_hud_h()) - res_s(eng_hud_h())) / 2u; }
++
 +/* The guest's viewport and scissor as last set, for a draw into a target
 + * PS3_RES_SCALE_SMALL left at the guest's size (eng_draw). */
 +static float s_eng_guest_vp[4];
@@ -10448,20 +10501,22 @@ index 5dc2cfdd..73b4bc5f 100644
 +        const float kx = s_res_sx, ky = s_res_sy;   /* PS3_ASPECT: x wider */
 +        if (s_eng_hud_pin) {
 +            /* PS3_ASPECT: the HUD keeps the guest's 16:9, centred in the wide
-+             * target: its width only s_res_scale times the guest's. */
++             * (vert+: tall) target: its size only s_res_scale times the guest's. */
 +            const float k = s_res_scale;
-+            s_eng_pending.vp[0] = ((float)s_eng_hud_w * kx - (float)s_eng_hud_w * k) * 0.5f + x * k;
++            s_eng_pending.vp[0] = (float)eng_hud_off_x() + x * k;
 +            s_eng_pending.vp[2] = w * k;
++            s_eng_pending.vp[1] = (float)eng_hud_off_y() + y * k;
++            s_eng_pending.vp[3] = h * k;
 +        } else {
 +            s_eng_pending.vp[0] = x * kx; s_eng_pending.vp[2] = w * kx;
++            s_eng_pending.vp[1] = y * ky; s_eng_pending.vp[3] = h * ky;
 +        }
-+        s_eng_pending.vp[1] = y * ky; s_eng_pending.vp[3] = h * ky;
 +        return;
 +    }
      s_eng_pending.vp[0] = x; s_eng_pending.vp[1] = y;
      s_eng_pending.vp[2] = w; s_eng_pending.vp[3] = h;
  }
-@@ -3829,10 +4957,39 @@ static void eng_set_viewport(void* user, float x, float y, float w, float h)
+@@ -3829,10 +5012,40 @@ static void eng_set_viewport(void* user, float x, float y, float w, float h)
  static void eng_set_scissor(void* user, u32 x, u32 y, u32 w, u32 h)
  {
      (void)user;
@@ -10471,14 +10526,15 @@ index 5dc2cfdd..73b4bc5f 100644
 +         * so a scissor that reaches the guest's edge reaches the target's.
 +         * PS3_ASPECT: x by res_px_x; the HUD's in its 16:9 rectangle. */
 +        u32 x0 = res_px_x(x), x1 = res_px_x(x + w);
++        u32 y0 = res_px(y),   y1 = res_px(y + h);
 +        if (s_eng_hud_pin) {
-+            const u32 off = (res_px_x(s_eng_hud_w) - res_px(s_eng_hud_w)) / 2u;
-+            x0 = off + res_px(x); x1 = off + res_px(x + w);
++            const u32 offx = eng_hud_off_x(), offy = eng_hud_off_y();
++            x0 = offx + res_s(x); x1 = offx + res_s(x + w);
++            y0 = offy + res_s(y); y1 = offy + res_s(y + h);
 +        }
-+        const u32 y0 = res_px(y);
 +        s_eng_pending.sc[0] = x0; s_eng_pending.sc[1] = y0;
 +        s_eng_pending.sc[2] = w ? x1 - x0 : 0;
-+        s_eng_pending.sc[3] = h ? res_px(y + h) - y0 : 0;
++        s_eng_pending.sc[3] = h ? y1 - y0 : 0;
 +        return;
 +    }
      s_eng_pending.sc[0] = x; s_eng_pending.sc[1] = y;
@@ -10501,7 +10557,7 @@ index 5dc2cfdd..73b4bc5f 100644
  static void eng_set_stencil_ref(void* user, u32 ref)
  { (void)user; s_eng_pending.stencil_ref = ref; }
  
-@@ -3849,6 +5006,44 @@ static void eng_set_depth_bias(void* user, float slope, float units, u32 depth_b
+@@ -3849,6 +5062,44 @@ static void eng_set_depth_bias(void* user, float slope, float units, u32 depth_b
      s_eng_pending.depth_bias  = depth_bits == 16u ? units * 256.0f : units;
  }
  
@@ -10546,7 +10602,7 @@ index 5dc2cfdd..73b4bc5f 100644
  static void eng_draw(void* user, rsx_topology topology, const void* vertices,
                       u32 vertex_count, u32 stride, const u32* indices,
                       u32 index_count)
-@@ -3868,15 +5063,71 @@ static void eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -3868,15 +5119,71 @@ static void eng_draw(void* user, rsx_topology topology, const void* vertices,
      if (ib_bytes) memcpy(s_eng_stage + vb_off + vb_span, indices, (size_t)ib_bytes);
      const u32 ib_off = ib_bytes ? vb_off + (u32)vb_span : 0;
  
@@ -10627,7 +10683,7 @@ index 5dc2cfdd..73b4bc5f 100644
  }
  
  static void eng_clear_color(void* user, u32 surface, const float rgba[4])
-@@ -3916,6 +5167,17 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
+@@ -3916,6 +5223,17 @@ static void eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
   * load action, which would clear the whole attachment. */
  static void eng_clear_rect_into(EngRecord* r, u32 x, u32 y, u32 w, u32 h)
  {
@@ -10645,7 +10701,7 @@ index 5dc2cfdd..73b4bc5f 100644
      r->sc[0] = x; r->sc[1] = y;
      r->sc[2] = w; r->sc[3] = h;
  }
-@@ -3960,7 +5222,10 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
+@@ -3960,7 +5278,10 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
      [enc setViewport:vp];
      if (r->sc[2] && r->sc[3])
          [enc setScissorRect:(MTLScissorRect){ r->sc[0], r->sc[1], r->sc[2], r->sc[3] }];
@@ -10657,7 +10713,7 @@ index 5dc2cfdd..73b4bc5f 100644
      if (r->vs_cb_bytes) [enc setVertexBuffer:stage offset:r->vs_cb_off atIndex:0];
      if (r->ps_cb_bytes) [enc setFragmentBuffer:stage offset:r->ps_cb_off atIndex:1];
      for (u32 u = 0; u < RSX_BE_MAX_TEXTURES; u++) {
-@@ -3985,7 +5250,7 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
+@@ -3985,7 +5306,7 @@ static void eng_encode_draw(id<MTLRenderCommandEncoder> enc, const EngRecord* r,
          [enc drawIndexedPrimitives:r->topology
                          indexCount:r->index_count
                           indexType:MTLIndexTypeUInt32
@@ -10666,7 +10722,7 @@ index 5dc2cfdd..73b4bc5f 100644
                   indexBufferOffset:r->ib_off];
      else
          [enc drawPrimitives:r->topology
-@@ -4178,8 +5443,12 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -4178,8 +5499,12 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
              id<MTLTexture> src = eng_obj(r->depth);
              id<MTLTexture> dst = eng_obj(r->resolve_dst);
              /* The destination's format names the conversion. */
@@ -10680,7 +10736,7 @@ index 5dc2cfdd..73b4bc5f 100644
              if (!src || !pso) { s_eng_encoding_failed = 1; continue; }
              MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
              rp.colorAttachments[0].texture     = dst;
-@@ -4190,6 +5459,10 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
+@@ -4190,6 +5515,10 @@ static void eng_encode_records(id<MTLCommandBuffer> cb, id<MTLBuffer> stage)
              s_ft_resolves++;
              [e setRenderPipelineState:pso];
              [e setFragmentTexture:src atIndex:0];
@@ -10691,7 +10747,7 @@ index 5dc2cfdd..73b4bc5f 100644
              [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
              [e endEncoding];
              continue;
-@@ -4522,94 +5795,141 @@ static int eng_smaa_pass(id<MTLCommandBuffer> cb, id<MTLTexture> dst, id<MTLRend
+@@ -4522,94 +5851,141 @@ static int eng_smaa_pass(id<MTLCommandBuffer> cb, id<MTLTexture> dst, id<MTLRend
      return s_eng_smaa_out;
  }
  
@@ -10882,7 +10938,7 @@ index 5dc2cfdd..73b4bc5f 100644
  }
  
  /* Put a surface on the drawable. A straight blit would need matching formats
-@@ -4620,31 +5940,79 @@ static Class eng_metalfx_descriptor_class(void)
+@@ -4620,31 +5996,79 @@ static Class eng_metalfx_descriptor_class(void)
   * at its own size; with PS3_UPSCALE=metalfx a window larger than it then gets
   * it through MetalFX at the size it is shown; with PS3_SHARPEN this pass
   * sharpens it as it samples, and PS3_VIBRANCE / PS3_CONTRAST adjust it before
@@ -10979,7 +11035,7 @@ index 5dc2cfdd..73b4bc5f 100644
          pd.colorAttachments[0].pixelFormat = [dst pixelFormat];
          NSError* err = nil;
          s_eng_blit_pso = [s_dev newRenderPipelineStateWithDescriptor:pd error:&err];
-@@ -4654,6 +6022,7 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+@@ -4654,6 +6078,7 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
              return;
          }
          s_eng_blit_pso_fmt = [dst pixelFormat];
@@ -10987,7 +11043,7 @@ index 5dc2cfdd..73b4bc5f 100644
      }
      MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
      rp.colorAttachments[0].texture     = dst;
-@@ -4662,21 +6031,46 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+@@ -4662,21 +6087,46 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
      id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
      if (!e) return;
@@ -11041,7 +11097,7 @@ index 5dc2cfdd..73b4bc5f 100644
      [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
      [e endEncoding];
  }
-@@ -4691,15 +6085,61 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
+@@ -4691,15 +6141,72 @@ static void eng_blit_to_display(id<MTLCommandBuffer> cb, id<MTLTexture> src,
   * in-flight semaphore instead, the same bound the vtable path uses, because
   * waiting on every frame is the one pattern where a driver cannot hide its
   * encoding work. */
@@ -11054,15 +11110,23 @@ index 5dc2cfdd..73b4bc5f 100644
 +{
 +    const int bars = s_eng_bars_next;
 +    s_eng_bars_next = 0;
-+    if (!bars || !cb || !present_dst || !s_eng_hud_w || [present_dst width] <= res_px(s_eng_hud_w)) return;
++    if (!bars || !cb || !present_dst || !s_eng_hud_w) return;
 +    const NSUInteger W = [present_dst width], H = [present_dst height];
-+    const NSUInteger side = (W - res_px(s_eng_hud_w)) / 2u;
++    /* Hor+: bars left and right of the 16:9; vert+: above and below it. */
++    const int tall = s_aspect_ky != 1.0f;
++    const NSUInteger inner = tall ? res_s(eng_hud_h()) : res_s(s_eng_hud_w);
++    if ((tall ? H : W) <= inner) return;
++    /* The near bar up to where the HUD starts, the far one from where it ends
++     * (a pixel more when the margin is odd). */
++    const NSUInteger side = tall ? eng_hud_off_y() : eng_hud_off_x();
++    const NSUInteger far_at = side + inner, far = (tall ? H : W) - far_at;
++    const NSUInteger bw = tall ? W : far, bh = tall ? far : H;   /* the larger of the two */
 +    const MTLPixelFormat pf = [present_dst pixelFormat];
 +    if (!side || !(pf == MTLPixelFormatRGBA8Unorm || pf == MTLPixelFormatBGRA8Unorm ||
 +                   pf == MTLPixelFormatRGBA8Unorm_sRGB || pf == MTLPixelFormatBGRA8Unorm_sRGB)) return;
 +    static id<MTLBuffer> zeros;
 +    static NSUInteger zbytes;
-+    const NSUInteger need = side * 4u * H;
++    const NSUInteger need = bw * 4u * bh;
 +    if (!zeros || zbytes < need) {
 +        zeros = [s_dev newBufferWithLength:need options:MTLResourceStorageModePrivate];
 +        zbytes = zeros ? need : 0;
@@ -11072,10 +11136,13 @@ index 5dc2cfdd..73b4bc5f 100644
 +        [z endEncoding];
 +    }
 +    id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
-+    for (int k = 0; k < 2; k++)
-+        [b copyFromBuffer:zeros sourceOffset:0 sourceBytesPerRow:side * 4u sourceBytesPerImage:need
-+               sourceSize:MTLSizeMake(side, H, 1) toTexture:present_dst destinationSlice:0
-+         destinationLevel:0 destinationOrigin:MTLOriginMake(k ? W - side : 0, 0, 0)];
++    for (int k = 0; k < 2; k++) {
++        const NSUInteger n = k ? far : side;
++        [b copyFromBuffer:zeros sourceOffset:0 sourceBytesPerRow:(tall ? W : n) * 4u sourceBytesPerImage:need
++               sourceSize:tall ? MTLSizeMake(W, n, 1) : MTLSizeMake(n, H, 1) toTexture:present_dst
++         destinationSlice:0 destinationLevel:0
++         destinationOrigin:tall ? MTLOriginMake(0, k ? far_at : 0, 0) : MTLOriginMake(k ? far_at : 0, 0, 0)];
++    }
 +    [b endEncoding];
 +}
 +
@@ -11103,7 +11170,7 @@ index 5dc2cfdd..73b4bc5f 100644
          { const uint64_t w0 = PS3_FT_ON() ? ps3_ft_now() : 0;
            if (windowed_present) dispatch_semaphore_wait(s_inflight, DISPATCH_TIME_FOREVER);
            if (w0 && windowed_present) { const uint64_t w1 = ps3_ft_now();
-@@ -4708,6 +6148,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4708,6 +6215,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              if (s_headless) {
                  dst = s_offscreen;
              } else if (s_host) {
@@ -11111,7 +11178,7 @@ index 5dc2cfdd..73b4bc5f 100644
                  host_slot = host_acquire();
                  if (host_slot < 0) {       /* every surface busy; skip */
                      dispatch_semaphore_signal(s_inflight);
-@@ -4723,6 +6164,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4723,6 +6231,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
                      s_layer.drawableSize = CGSizeMake((CGFloat)ww, (CGFloat)wh);
                      fprintf(stderr, "[RSX metal] drawable %ux%u (window)\n", ww, wh);
                  }
@@ -11119,7 +11186,7 @@ index 5dc2cfdd..73b4bc5f 100644
                  drawable = [s_layer nextDrawable];
                  if (!drawable) {           /* compositor is busy; skip */
                      dispatch_semaphore_signal(s_inflight);
-@@ -4732,6 +6174,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4732,6 +6241,7 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }
          }
  
@@ -11127,7 +11194,7 @@ index 5dc2cfdd..73b4bc5f 100644
          id<MTLBuffer> stage = s_eng_stage_used ? s_eng_stage_buf : nil;
          id<MTLCommandBuffer> cb = [s_queue commandBuffer];
          if (!cb || (s_eng_stage_used && !stage)) {
-@@ -4743,7 +6186,29 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4743,7 +6253,29 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
          const uint64_t ft_e0 = PS3_FT_ON() ? ps3_ft_now() : 0;
          const u32 ft_nrec = s_eng_rec_count;
          eng_encode_records(cb, stage);
@@ -11158,7 +11225,7 @@ index 5dc2cfdd..73b4bc5f 100644
          if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
          if (ft_e0) ps3_ft_span(PS3_FT_GPU_ENCODE, 0, present_dst ? 1u : 0u, ft_nrec, ft_e0, ps3_ft_now());
          if (windowed_present) {
-@@ -4756,6 +6221,8 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4756,6 +6288,8 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
              }];
              eng_stage_hand_off(cb, stage);
              [cb commit];
@@ -11167,7 +11234,7 @@ index 5dc2cfdd..73b4bc5f 100644
          } else {
              const uint64_t ft_w0 = PS3_FT_ON() ? ps3_ft_now() : 0;
              eng_stage_hand_off(cb, stage);
-@@ -4770,6 +6237,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4770,6 +6304,15 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
                      ps3_ft_span(PS3_FT_GPU_EXEC, s_ft_passes, s_ft_resolves | (s_ft_copies << 16),
                                  present_dst ? 1u : 0u, w1 - (uint64_t)(gpu_s * 1e9), w1);
              }
@@ -11183,7 +11250,7 @@ index 5dc2cfdd..73b4bc5f 100644
              s_eng_checked_completed = [cb status] == MTLCommandBufferStatusCompleted &&
                                        ![cb error] && !s_eng_dropped && !s_eng_encoding_failed;
              if (!s_eng_checked_completed) s_eng_encoding_failed = 1;
-@@ -4790,31 +6266,102 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
+@@ -4790,31 +6333,102 @@ static void eng_encode_and_commit(id<MTLTexture> present_dst)
          }
          s_eng_rec_count  = 0;
          s_eng_stage_used = 0;
@@ -11276,21 +11343,21 @@ index 5dc2cfdd..73b4bc5f 100644
        fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
 +    /* PS3_RES_SCALE: the guest's size, so the dump means what it always did
 +     * (PS3RECOMP_METAL_FRAME_DUMP_SCALED=1 keeps the scaled picture).
-+     * PS3_ASPECT: both axes by s_res_sy (the guest's height), so the dump
-+     * keeps the wide image's shape; at a scale of 1 it is left as it is. */
-+    if (scaled && s_res_sy != 1.0f) {
++     * PS3_ASPECT: both axes by s_res_scale, so the dump keeps the wide (or
++     * tall) image's shape; at a scale of 1 it is left as it is. */
++    if (scaled && s_res_scale != 1.0f) {
 +        static int keep = -1;
 +        if (keep < 0) { const char* e = getenv("PS3RECOMP_METAL_FRAME_DUMP_SCALED"); keep = e && *e == '1'; }
 +        if (!keep) {
-+            const size_t dw = (size_t)floor((double)w / s_res_sy + 0.5);
-+            const size_t dh = (size_t)floor((double)h / s_res_sy + 0.5);
++            const size_t dw = (size_t)floor((double)w / s_res_scale + 0.5);
++            const size_t dh = (size_t)floor((double)h / s_res_scale + 0.5);
 +            if (dw && dh && dw <= w && dh <= h) { eng_res_box_down(rgba, w, h, dw, dh); w = dw; h = dh; }
 +        }
 +    }
      FILE* f = fopen(path, "wb");
      if (f) {
          fprintf(f, "P6\n%zu %zu\n255\n", w, h);
-@@ -4881,9 +6428,27 @@ static int eng_encode_and_stage(id<MTLTexture> src, id<MTLTexture> staging)
+@@ -4881,9 +6495,27 @@ static int eng_encode_and_stage(id<MTLTexture> src, id<MTLTexture> staging)
          const uint64_t ft_e0 = PS3_FT_ON() ? ps3_ft_now() : 0;
          const u32 ft_nrec = s_eng_rec_count;
          eng_encode_records(cb, stage);
@@ -11318,7 +11385,7 @@ index 5dc2cfdd..73b4bc5f 100644
          [cb commit];
          if (s_eng_dropped) {
              fprintf(stderr, "[rsx engine/metal] dropped %u record(s) (cap %d)\n",
-@@ -4892,6 +6457,7 @@ static int eng_encode_and_stage(id<MTLTexture> src, id<MTLTexture> staging)
+@@ -4892,6 +6524,7 @@ static int eng_encode_and_stage(id<MTLTexture> src, id<MTLTexture> staging)
          }
          s_eng_rec_count  = 0;
          s_eng_stage_used = 0;
@@ -11326,16 +11393,16 @@ index 5dc2cfdd..73b4bc5f 100644
          eng_collect_retired_objects();
          return 1;
      }
-@@ -4910,7 +6476,7 @@ static int eng_pt_stage(void *user, uint32_t slot, uint32_t surface)
+@@ -4910,7 +6543,7 @@ static int eng_pt_stage(void *user, uint32_t slot, uint32_t surface)
       * buffer. */
      NSUInteger w = s_pt_headless ? [s_pt_offscreen width] : (NSUInteger)s_win_px_w;
      NSUInteger h = s_pt_headless ? [s_pt_offscreen height] : (NSUInteger)s_win_px_h;
 -    if (!w || !h) { w = s_width; h = s_height; }
-+    if (!w || !h) { w = aspect_w(s_width); h = s_height; }   /* PS3_ASPECT: the wide shape */
++    if (!w || !h) { w = aspect_w(s_width); h = aspect_h(s_height); }   /* PS3_ASPECT: the wide (tall) shape */
      id<MTLTexture> t = s_pt_tex[slot];
      if (!t || [t width] != w || [t height] != h || [t pixelFormat] != s_pt_format) {
          MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:s_pt_format
-@@ -4970,20 +6536,42 @@ static int eng_pt_show(void *user, uint32_t slot, rsx_present_show_timing *timin
+@@ -4970,20 +6603,42 @@ static int eng_pt_show(void *user, uint32_t slot, rsx_present_show_timing *timin
          }
          const uint64_t t1 = rsx_present_thread_now();
          timing->acquire_ns = t1 - t0;
@@ -11380,7 +11447,7 @@ index 5dc2cfdd..73b4bc5f 100644
          timing->blit_ns = rsx_present_thread_now() - t1;
          return copied;
      }
-@@ -5054,15 +6642,26 @@ static void eng_present(void* user, u32 surface)
+@@ -5054,15 +6709,26 @@ static void eng_present(void* user, u32 surface)
      rsx_metal_backend_note_guest_frame();
      id<MTLTexture> src = eng_obj(surface);
      if (!src) { eng_encode_and_commit(nil); return; }
@@ -11409,7 +11476,7 @@ index 5dc2cfdd..73b4bc5f 100644
  }
  
  static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
-@@ -5071,6 +6670,22 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -5071,6 +6737,22 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
      (void)user;
      id<MTLTexture> t = eng_obj(surface);
      if (!t || !out || !out_pitch || !w || !h) return;
@@ -11432,7 +11499,7 @@ index 5dc2cfdd..73b4bc5f 100644
      if (x + w > [t width] || y + h > [t height]) return;
      const uint64_t ft_t0 = PS3_FT_ON() ? ps3_ft_now() : 0;
      [t getBytes:out bytesPerRow:out_pitch
-@@ -5082,8 +6697,30 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -5082,8 +6764,30 @@ static void eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
   * requested rectangle to CPU-coherent shared storage. Resolving only the ROI
   * would rescale the source and change its coordinates. Never expose bytes
   * until both the resolve and the copy have completed successfully. */
@@ -11463,7 +11530,7 @@ index 5dc2cfdd..73b4bc5f 100644
  {
      id<MTLTexture> src = eng_obj(depth);
      if (!s_dev || !s_queue || !src || !out || !w || !h ||
-@@ -5106,8 +6743,7 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -5106,8 +6810,7 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
                                                       options:MTLResourceStorageModeShared];
          id<MTLBuffer> staging = s_eng_depth_staging;
          if (!staging || ![staging contents]) return -1;
@@ -11473,7 +11540,7 @@ index 5dc2cfdd..73b4bc5f 100644
          if (!snap) return -1;
          eng_encode_and_commit(nil);
          if (!s_eng_checked_completed) { eng_obj_release(user, snap); return -1; }
-@@ -5156,6 +6792,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -5156,6 +6859,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
      .color_snapshot       = eng_color_snapshot,
      .depth_as_color       = eng_depth_as_color,
      .pipeline_create      = eng_pipeline_create,
@@ -11483,7 +11550,7 @@ index 5dc2cfdd..73b4bc5f 100644
      .pipeline_release     = eng_pipeline_release,
      .bind_targets         = eng_bind_targets,
      .bind_pipeline        = eng_bind_pipeline,
-@@ -5168,12 +6807,16 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -5168,12 +6874,16 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
      .set_stencil_ref      = eng_set_stencil_ref,
      .set_depth_bias       = eng_set_depth_bias,
      .draw                 = eng_draw,
@@ -11500,7 +11567,7 @@ index 5dc2cfdd..73b4bc5f 100644
  };
  
  /* ---- public API ---------------------------------------------------------- */
-@@ -5186,6 +6829,66 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -5186,6 +6896,66 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
  
          const char* hl = getenv("PS3RECOMP_METAL_HEADLESS");
          s_headless = (hl && *hl && *hl != '0');
@@ -11567,16 +11634,16 @@ index 5dc2cfdd..73b4bc5f 100644
  
          s_dev = MTLCreateSystemDefaultDevice();
          if (!s_dev) {
-@@ -5210,7 +6913,7 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -5210,7 +6980,7 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
          s_host = !s_headless && hs && *hs;
          if (s_host) {
              atomic_store(&s_closed, 0);
 -            if (host_attach(s_width, s_height) != 0) {
-+            if (host_attach(aspect_w(s_width), s_height) != 0) {   /* PS3_ASPECT: the wide shape */
++            if (host_attach(aspect_w(s_width), aspect_h(s_height)) != 0) {   /* PS3_ASPECT: the wide (tall) shape */
                  fprintf(stderr, "[RSX metal] no host window; opening a window of our own\n");
                  host_detach();
              }
-@@ -5275,6 +6978,40 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
+@@ -5275,6 +7045,40 @@ int rsx_metal_backend_init(u32 width, u32 height, const char* title)
              if (rsx_present_thread_requested())
                  rsx_present_thread_unsupported("metal vtable path", "the draw engine is off");
          }
@@ -11617,7 +11684,7 @@ index 5dc2cfdd..73b4bc5f 100644
          fprintf(stderr, "[RSX metal] %s on %s (%ux%u), guest shaders %s, %s path\n",
                  s_headless ? "headless" : s_host ? "host-surface" : "windowed",
                  [[s_dev name] UTF8String], s_width, s_height,
-@@ -5319,6 +7056,7 @@ void rsx_metal_backend_shutdown(void)
+@@ -5319,6 +7123,7 @@ void rsx_metal_backend_shutdown(void)
          free(s_verts); s_verts = NULL;
          free(s_cb); s_cb = NULL; s_cb_used = s_cb_cap = 0;
          free(s_tex_staging); s_tex_staging = NULL; s_tex_staging_cap = 0;
@@ -11625,7 +11692,7 @@ index 5dc2cfdd..73b4bc5f 100644
          s_vert_count = s_rec_count = 0;
          s_guest_draws = s_last_guest_draws = 0;
          clear_caches();
-@@ -5332,14 +7070,29 @@ void rsx_metal_backend_shutdown(void)
+@@ -5332,14 +7137,29 @@ void rsx_metal_backend_shutdown(void)
          s_depth     = nil;
          s_queue     = nil;
          s_dev       = nil;
@@ -11655,7 +11722,7 @@ index 5dc2cfdd..73b4bc5f 100644
      @autoreleasepool {
          for (;;) {
              NSEvent* ev = [NSApp nextEventMatchingMask:NSEventMaskAny
-@@ -5360,13 +7113,26 @@ static int pump_messages_impl(void)
+@@ -5360,13 +7180,26 @@ static int pump_messages_impl(void)
                  }
                  continue;
              }
@@ -11685,7 +11752,7 @@ index 5dc2cfdd..73b4bc5f 100644
          if (s_window) {
              NSView* v = [s_window contentView];
              const NSSize px = [v convertSizeToBacking:[v bounds].size];
-@@ -5496,6 +7262,10 @@ void rsx_metal_backend_present(void)
+@@ -5496,6 +7329,10 @@ void rsx_metal_backend_present(void)
          }
          if (enc) [enc endEncoding];
  
@@ -11696,7 +11763,7 @@ index 5dc2cfdd..73b4bc5f 100644
          if (drawable) { fps_track_drawable(drawable); [cb presentDrawable:drawable]; }
  
          if (s_headless) {
-@@ -5555,3 +7325,86 @@ u32 rsx_metal_backend_guest_draws(void)
+@@ -5555,3 +7392,86 @@ u32 rsx_metal_backend_guest_draws(void)
  {
      return s_eng_active ? rsx_draw_engine_guest_draws() : s_last_guest_draws;
  }

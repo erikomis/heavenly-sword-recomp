@@ -239,7 +239,10 @@ console, a PPU rodando um quadro à frente, inglês a menos que o `PS3_LANG`
 diga outra coisa...). `PS3_ASPECT=21:9|32:9` desenha uma imagem mais larga:
 as câmeras veem mais dos lados na mesma altura e o HUD fica em 16:9 no meio.
 A 21:9 não custou fps mensurável na batalha do forte (ainda em verificação
-em janela e a 32:9, veja o [ROADMAP](ROADMAP.pt-BR.md)).
+em janela e a 32:9, veja o [ROADMAP](ROADMAP.pt-BR.md)). Formatos mais
+estreitos (16:10, 4:3, o 3024:1964 do MacBook) são vert+: a imagem ocupa a
+altura e as câmeras veem mais em cima e embaixo. A tela cheia pega o formato
+da tela por padrão (`PS3_ASPECT=auto`); em janela fica 16:9.
 `PS3_RES_SCALE` (x1 a x4) mantém os alvos pequenos de redução do jogo e a
 cena de 2560x1440 em tamanhos que preservam a imagem e a velocidade
 (`PS3_RES_SCALE_SMALL=native` e `PS3_RES_SCALE_BIG=fit`, ambos por padrão):

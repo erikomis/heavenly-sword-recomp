@@ -162,9 +162,30 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
     (200-300 s; 37-40 no trecho mais pesado, 300-510 s), x4 48,7. x3 e x4
     são segurados pela thread principal do jogo, não pela GPU (veja
     Desempenho). Numa tela menor que 4K, o auto já usa todos os pixels.
-- [ ] Telas mais altas (16:10 e os painéis do MacBook), vert+: a imagem
-      ocupa a altura e as câmeras veem mais em cima e embaixo; hoje há
-      faixas pretas em cima e embaixo.
+- [x] Telas mais altas (16:10 e os painéis do MacBook), vert+ (2026-12-08).
+  - Tela cheia e borderless pegam o formato da tela por padrão
+    (`PS3_ASPECT=auto`, também quando não definido, resolvido no
+    `hs_defaults()`); janela e execução headless ficam em 16:9. Num painel
+    3024x1964 as faixas pretas em cima e embaixo sumiram.
+  - Abaixo de 16:9 todo alvo do motor fica `(16/9) / proporção` vezes mais
+    alto (1280x831 a 3024:1964) e o HUD fica em 16:9 no meio, com o
+    retângulo começando num pixel inteiro (um começo fracionário, 55,66,
+    deixava uma linha preta atravessando a imagem). Quadros só de overlay
+    ganham faixas em cima e embaixo.
+  - A metade do jogo: só a proporção em `ctx+0xD0` espremeria a largura de
+    16:9 na tela mais estreita, então a projeção (`func_00A426E0`) e o
+    frustum de recorte (`func_00A5948C`) também recebem a tangente do
+    meio-ângulo vertical dividida por k (mais dois ganchos em
+    `tools/hs_aspect_hook.py`, depois do `tanf` de cada um, só para a
+    proporção da vista principal): a largura de 16:9, mais altura.
+  - Batalha do forte headless a 3024:1964: a imagem ocupa a altura, nada
+    esticado, o HUD onde fica em 16:9; 21:9 conferido de novo, igual a
+    antes. Ainda não medido: o custo em fps dos ~15% a mais de pixels, uma
+    sessão inteira em janela.
+  - Falta: os testes de "está na tela" mantêm a altura de 16:9, então algo
+    bem na borda de cima ou de baixo pode contar como fora da tela (nada
+    visto no forte); o véu do menu de pausa fica em 16:9. O Nativo do
+    launcher agora quer dizer o formato da tela em tela cheia.
 - [ ] Ultrawide (21:9 / 32:9), `PS3_ASPECT` (2026-12-04, até agora sem
       janela).
   - A metade do toolkit veio do fork do inFAMOUS 1: todo alvo do motor fica

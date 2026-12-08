@@ -153,9 +153,30 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
     37-40 over the heavier 300-510 s), x4 48.7. x3 and x4 are held by the
     game's main thread, not the GPU (see Performance). On a screen smaller
     than 4K, auto already uses every pixel of it.
-- [ ] Taller screens (16:10 and the MacBook panels), vert+: the picture
-      fills the height and the cameras see more above and below; now black
-      bars top and bottom.
+- [x] Taller screens (16:10 and the MacBook panels), vert+ (2026-12-08).
+  - Fullscreen and borderless take the screen's shape by default
+    (`PS3_ASPECT=auto`, also when unset, resolved in `hs_defaults()`); a
+    window and a headless run keep 16:9. On a 3024x1964 panel the black
+    bars above and below are gone.
+  - Below 16:9 every engine target is `(16/9) / aspect` times taller
+    (1280x831 at 3024:1964) and the HUD keeps 16:9 in the middle, its
+    rectangle starting on a whole pixel (a fractional start, 55.66, left a
+    black row across the picture). Frames of overlay alone get bars above
+    and below.
+  - The game half: the aspect at `ctx+0xD0` alone would squeeze the 16:9
+    width into the narrower screen, so the projection (`func_00A426E0`) and
+    the culling frustum (`func_00A5948C`) also get the tangent of their
+    vertical half-angle divided by k (two more hooks in
+    `tools/hs_aspect_hook.py`, after each one's `tanf`, for the main view's
+    aspect only): the 16:9 width seen, more height.
+  - Fort battle headless at 3024:1964: the picture fills the height,
+    nothing stretched, the HUD where it is at 16:9; 21:9 rechecked, the
+    same as before. Not yet measured: the fps cost of the ~15% more
+    pixels, a whole session in a window.
+  - Left: the on-screen tests keep the 16:9 height, so something at the
+    very top or bottom edge may count as off screen (nothing seen in the
+    fort); the pause menu's veil stays 16:9. The launcher's Native now
+    means the screen's shape in fullscreen.
 - [ ] Ultrawide (21:9 / 32:9), `PS3_ASPECT` (2026-12-04, headless so far).
   - The toolkit half came from the inFAMOUS 1 fork: every engine target is
     `aspect / (16/9)` times wider (1680x720 at 21:9), viewports, scissors,
