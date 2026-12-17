@@ -185,6 +185,9 @@ pub struct Settings {
     /// The rebuild's steps and JOBS (Advanced > Install / rebuild).
     pub rebuild_steps: Vec<String>,
     pub jobs: u32,
+    /// Advanced > Install / rebuild > Android: the player accepted the Android
+    /// SDK License Agreement, which the Android build's toolchain comes under.
+    pub android_sdk_license: bool,
     /// Automatic backups of the saves made before each "Play" that are kept.
     pub save_backups_keep: u32,
     /// Look for a new launcher version and new port sources on start.
@@ -256,6 +259,7 @@ impl Default for Settings {
             extra_env: String::new(),
             rebuild_steps: Vec::new(),
             jobs: 0,
+            android_sdk_license: false,
             save_backups_keep: 10,
             auto_update_check: true,
         }
@@ -942,6 +946,8 @@ fn shader_cache_dir(s: &Settings) -> Option<PathBuf> {
 #[derive(Default)]
 pub struct AppState {
     rebuild: Mutex<Option<u32>>,
+    /// tools/android_apk.sh (the Android card), while it runs.
+    android: Mutex<Option<u32>>,
     game: Mutex<Option<u32>>,
     setup: Mutex<Option<u32>>,
     /// The report folder of the game started in debug mode, and whether that
@@ -2609,6 +2615,7 @@ fn start_rebuild(app: AppHandle, state: State<'_, AppState>, req: RebuildRequest
     if state.game.lock().unwrap().is_some() {
         return Err("the game is running: close it before rebuilding".into());
     }
+    refuse_while_android(&state)?;
     let mut slot = state.rebuild.lock().unwrap();
     if slot.is_some() {
         return Err("a rebuild is already running".into());
@@ -2647,6 +2654,153 @@ fn start_rebuild(app: AppHandle, state: State<'_, AppState>, req: RebuildRequest
 #[tauri::command]
 fn cancel_rebuild(state: State<'_, AppState>) {
     if let Some(pid) = *state.rebuild.lock().unwrap() {
+        kill_tree(pid, cfg!(windows));
+    }
+}
+
+// ---- Android (experimental): tools/android_apk.sh ----------------------------
+
+const ANDROID_STEPS: &[&str] = &["build", "install", "push-game", "push-saves"];
+
+/// What the Android card shows: `tools/android_apk.sh status`, one
+/// "key value" line each.
+#[derive(Serialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AndroidStatus {
+    /// The port folder has tools/android_apk.sh (sources from before it do not).
+    supported: bool,
+    /// The Android toolchain is installed.
+    deps: bool,
+    /// The APK, when it was built.
+    apk: Option<String>,
+    /// The Mac install's lifted code and decrypted EBOOT are there (the APK
+    /// compiles the one, the device gets the other).
+    lift: bool,
+    /// "ready", "unauthorized", "none" or "unknown" (no adb yet).
+    device: String,
+    /// The app is installed on that device.
+    app: bool,
+}
+
+fn parse_android_status(out: &str) -> AndroidStatus {
+    let mut st = AndroidStatus { supported: true, device: "unknown".into(), ..Default::default() };
+    for line in out.lines() {
+        let (k, v) = line.split_once(' ').unwrap_or((line, ""));
+        let v = v.trim();
+        match k {
+            "deps" => st.deps = v == "ready",
+            "apk" => st.apk = (v != "none" && !v.is_empty()).then(|| v.to_string()),
+            "lift" => st.lift = v == "ready",
+            "device" => st.device = v.to_string(),
+            "app" => st.app = v == "installed",
+            _ => {}
+        }
+    }
+    st
+}
+
+/// The rebuild and the install wait for an Android step: its build compiles
+/// the same lifted code they regenerate.
+fn refuse_while_android(state: &AppState) -> Result<(), String> {
+    if state.android.lock().unwrap().is_some() {
+        return Err("an Android step is running: wait for it to finish (or cancel it)".into());
+    }
+    Ok(())
+}
+
+/// HS_DEPS for tools/android_apk.sh: <data>/deps, the Android toolchain in its
+/// android/ folder.
+fn android_deps_dir() -> PathBuf {
+    data_root().join("deps")
+}
+
+/// tools/android_apk.sh <arg> in the port folder; `nice`: below the player's
+/// other programs (the build is long and heavy).
+fn android_command(root: &Path, arg: &str, nice: bool) -> Command {
+    let mut cmd = if nice {
+        let mut c = Command::new("/usr/bin/nice");
+        c.args(["-n", "10", "/bin/zsh"]);
+        c
+    } else {
+        Command::new("/bin/zsh")
+    };
+    cmd.arg(root.join("tools/android_apk.sh"))
+        .arg(arg)
+        .current_dir(root)
+        .env("PATH", tool_path())
+        .env("HS_DEPS", android_deps_dir())
+        .env("TERM", "dumb")
+        .stdin(Stdio::null());
+    cmd
+}
+
+#[tauri::command]
+async fn android_status() -> AndroidStatus {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(root) = port_root(&load_settings_file()) else { return AndroidStatus::default() };
+        if !cfg!(target_os = "macos") || !root.join("tools/android_apk.sh").is_file() {
+            return AndroidStatus::default();
+        }
+        match android_command(&root, "status", false).output() {
+            Ok(o) => parse_android_status(&String::from_utf8_lossy(&o.stdout)),
+            Err(_) => AndroidStatus::default(),
+        }
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The Android card's buttons: tools/android_apk.sh <step> in the port
+/// folder, streamed as android-line / android-exit.
+#[tauri::command]
+fn start_android(app: AppHandle, state: State<'_, AppState>, step: String) -> Result<(), String> {
+    require_supported_host()?;
+    refuse_while_updating(&state)?;
+    if !cfg!(target_os = "macos") {
+        return Err("the Android build runs on macOS (Apple silicon)".into());
+    }
+    if !ANDROID_STEPS.contains(&step.as_str()) {
+        return Err(format!("{step}: not an Android step ({})", ANDROID_STEPS.join(" ")));
+    }
+    if state.rebuild.lock().unwrap().is_some() || state.setup.lock().unwrap().is_some() {
+        return Err("an install or a rebuild is running: wait for it to finish".into());
+    }
+    let mut slot = state.android.lock().unwrap();
+    if slot.is_some() {
+        return Err("an Android step is already running".into());
+    }
+    let st = load_settings_file();
+    let root = port_root(&st).ok_or("no port folder (Install the game on Home first)")?;
+    if !root.join("tools/android_apk.sh").is_file() {
+        return Err(format!("{}: no tools/android_apk.sh (get the new sources in Updates)", root.display()));
+    }
+    let mut cmd = android_command(&root, &step, step == "build");
+    if st.jobs > 0 {
+        cmd.env("BUILD_JOBS", st.jobs.to_string());
+    }
+    if st.android_sdk_license {
+        cmd.env("HS_ANDROID_SDK_LICENSE", "accept");
+    }
+    // push-game streams the disc from where the launcher finds it mounted
+    // (push_data.sh mounts game_iso/ itself otherwise); push-saves copies the
+    // saves Play uses, not the checkout's probe saves
+    if let Some(d) = find_disc(&st) {
+        cmd.env("HS_MOUNT", d);
+    }
+    cmd.env("HS_SAVES", save_locations(&st).port_savedata);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    own_process_group(&mut cmd);
+    let child = cmd.spawn().map_err(|e| format!("zsh: {e}"))?;
+    *slot = Some(child.id());
+    drop(slot);
+    let _ = app.emit("android-line", format!("$ cd {} && tools/android_apk.sh {step}", root.display()));
+    stream_child(&app, child, "android", |s| &s.android);
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_android(state: State<'_, AppState>) {
+    if let Some(pid) = *state.android.lock().unwrap() {
         kill_tree(pid, cfg!(windows));
     }
 }
@@ -2805,6 +2959,7 @@ fn start_install(app: AppHandle, state: State<'_, AppState>) -> Result<String, S
     if state.game.lock().unwrap().is_some() {
         return Err("the game is running: close it first".into());
     }
+    refuse_while_android(&state)?;
     let mut slot = state.rebuild.lock().unwrap();
     if slot.is_some() {
         return Err("an install or a rebuild is already running".into());
@@ -3414,6 +3569,9 @@ pub fn run() {
             open_url,
             start_rebuild,
             cancel_rebuild,
+            android_status,
+            start_android,
+            cancel_android,
             launch_preview,
             play,
             stop_game,
@@ -3448,11 +3606,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running the launcher")
         .run(|app, ev| {
-            // Quitting stops an install or a rebuild (its own process group,
-            // by pid); "Install the game" continues where it stopped next time.
+            // Quitting stops an install, a rebuild or an Android step (its own
+            // process group, by pid); "Install the game" and the Android build
+            // continue where they stopped next time.
             if let tauri::RunEvent::Exit = ev {
                 let st = app.state::<AppState>();
-                for slot in [&st.rebuild, &st.setup] {
+                for slot in [&st.rebuild, &st.setup, &st.android] {
                     if let Some(pid) = *slot.lock().unwrap() {
                         kill_tree(pid, false);
                     }
@@ -4089,6 +4248,20 @@ mod tests {
         let new = install_script(Some(&repo), &src, "u", "v1");
         assert_eq!(new, format!("set -e\ncd {}\nexec tools/install.sh\n", shell_quote(&s(&repo))));
         let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn android_status_lines() {
+        let st = parse_android_status("deps ready\napk /x/build/android-arm64/heavenlysword.apk\nlift ready\ndevice unauthorized\n");
+        assert!(st.supported && st.deps && st.lift && !st.app);
+        assert_eq!(st.apk.as_deref(), Some("/x/build/android-arm64/heavenlysword.apk"));
+        assert_eq!(st.device, "unauthorized");
+        let ready = parse_android_status("deps missing\napk none\nlift ready\ndevice ready\napp installed\n");
+        assert!(!ready.deps && ready.apk.is_none() && ready.app);
+        assert_eq!(ready.device, "ready");
+        let none = parse_android_status("deps missing\napk none\nlift missing\ndevice unknown\n");
+        assert!(!none.deps && none.apk.is_none() && !none.lift);
+        assert_eq!(none.device, "unknown");
     }
 
     #[test]

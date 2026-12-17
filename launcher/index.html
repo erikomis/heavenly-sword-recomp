@@ -758,6 +758,30 @@
             <h3 data-i18n="install.log">Log</h3>
             <pre id="log" class="log"></pre>
           </div>
+
+          <div id="card-android" class="card step hidden">
+            <div class="row step-head">
+              <span class="step-no">4</span>
+              <h2><span data-i18n="android.title">Android</span> <span class="pill warn" data-i18n="ui.experimental">experimental</span></h2>
+              <span id="android-summary" class="pill"></span>
+            </div>
+            <p class="hint" data-i18n="android.lead"></p>
+            <ul id="android-state" class="prereqs"></ul>
+            <div class="opt">
+              <span class="opt-text"><label class="opt-label" for="android-license" data-i18n="android.license">Aceito o contrato de licença do Android SDK</label><span class="hint"><span data-i18n="android.licenseHint"></span> <button id="android-license-read" class="link" data-i18n="android.licenseRead">Ler o contrato</button></span></span>
+              <input id="android-license" type="checkbox" />
+            </div>
+            <div class="row actions">
+              <button id="android-build" class="primary" data-i18n="android.build">Montar o APK</button>
+              <button id="android-install" data-i18n="android.install">Instalar no aparelho</button>
+              <button id="android-push-game" data-i18n="android.pushGame">Copiar o jogo para o aparelho</button>
+              <button id="android-push-saves" data-i18n="android.pushSaves">Copiar os saves do Mac</button>
+              <button id="android-recheck" data-i18n="prereq.recheck">Verificar de novo</button>
+              <button id="android-cancel" class="danger hidden" data-i18n="install.cancel">Cancelar</button>
+            </div>
+            <p id="android-msg" class="small"></p>
+            <pre id="android-log" class="log short hidden"></pre>
+          </div>
         </div>
 
         <!-- Updates -->

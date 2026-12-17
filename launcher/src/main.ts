@@ -73,6 +73,7 @@ export interface Settings {
   extraEnv: string;
   rebuildSteps: string[];
   jobs: number;
+  androidSdkLicense: boolean;
   saveBackupsKeep: number;
   autoUpdateCheck: boolean;
 }
@@ -222,6 +223,7 @@ function showTab(tab: string) {
   if (tab === "install") {
     refreshPrereqs();
     renderPort();
+    refreshAndroid();
   }
 }
 
@@ -671,6 +673,7 @@ const DEFAULTS: Partial<Settings> = {
   extraEnv: "",
   rebuildSteps: [],
   jobs: 0,
+  androidSdkLicense: false,
   autoUpdateCheck: true,
 };
 
@@ -1651,6 +1654,115 @@ listen<number>("setup-exit", (ev) => {
   depsDone?.(ev.payload === 0);
   depsDone = null;
   refreshPrereqs();
+});
+
+// ---- install: 4. Android (experimental): tools/android_apk.sh -------------------------
+interface AndroidStatus {
+  supported: boolean;
+  deps: boolean;
+  apk: string | null;
+  lift: boolean;
+  device: string;
+  app: boolean;
+}
+let android: AndroidStatus | null = null;
+let androidRunning = false;
+const URL_ANDROID_SDK_TERMS = "https://developer.android.com/studio/terms";
+
+async function refreshAndroid() {
+  try {
+    android = await invoke<AndroidStatus>("android_status");
+  } catch {
+    android = null;
+  }
+  renderAndroid();
+}
+
+function renderAndroid() {
+  const a = android;
+  const card = $("card-android");
+  show(card, !!a?.supported && status?.os === "macos");
+  if (!a?.supported) return;
+  const list = $("android-state");
+  list.innerHTML = "";
+  const row = (level: string, title: string, detail: string, path?: string | null) => {
+    const li = el("li", `check check-${level}`);
+    li.append(el("span", "check-ico", ICON[level] ?? "·"));
+    const body = el("div", "check-body");
+    const head = el("div", "check-title");
+    head.append(el("b", "", title));
+    body.append(head);
+    if (detail) body.append(el("div", "check-detail", detail));
+    if (path) {
+      const p = el("div", "check-path", tilde(path));
+      p.title = path;
+      body.append(p);
+    }
+    li.append(body);
+    list.append(li);
+  };
+  row(a.lift ? "ok" : "fail", t("android.stLift"), t(a.lift ? "android.stLiftOk" : "android.stLiftMissing"));
+  row(a.deps ? "ok" : "info", t("android.stDeps"), t(a.deps ? "android.stDepsOk" : "android.stDepsMissing"));
+  row(a.apk ? "ok" : "info", t("android.stApk"), t(a.apk ? "android.stApkOk" : "android.stApkMissing"), a.apk);
+  const dev = a.device === "ready" ? "ok" : a.device === "unauthorized" ? "warn" : "info";
+  row(dev, t("android.stDevice"), t(
+    a.device === "ready" ? (a.app ? "android.stDeviceApp" : "android.stDeviceReady")
+      : a.device === "unauthorized" ? "android.stDeviceUnauth" : "android.stDeviceNone"));
+  $("android-summary").textContent = a.apk ? t("android.sumApk") : "";
+  $<HTMLInputElement>("android-license").checked = !!settings.androidSdkLicense;
+  const busy = androidRunning || rebuildRunning || setupRunning;
+  $<HTMLButtonElement>("android-build").disabled = busy || !a.lift || (!a.deps && !settings.androidSdkLicense);
+  $<HTMLButtonElement>("android-install").disabled = busy || !a.apk || a.device !== "ready";
+  $<HTMLButtonElement>("android-push-game").disabled = busy || !a.app || a.device !== "ready";
+  $<HTMLButtonElement>("android-push-saves").disabled = busy || !a.app || a.device !== "ready";
+  show($("android-cancel"), androidRunning);
+}
+
+async function startAndroid(step: string) {
+  if (step === "push-saves" && !(await ask(t("android.askSaves"), { title: t("android.pushSaves"), kind: "warning" }))) return;
+  if (step === "push-game" && !(await ask(t("android.askGame"), { title: t("android.pushGame"), kind: "info" }))) return;
+  // the launcher reads the license choice from the settings file
+  await invoke("save_settings", { settings });
+  const pre = $("android-log");
+  pre.textContent = "";
+  show(pre, true);
+  const msg = $("android-msg");
+  msg.textContent = "";
+  msg.className = "small";
+  try {
+    await invoke("start_android", { step });
+    androidRunning = true;
+    msg.textContent = t(step === "build" ? "android.building" : "android.running");
+  } catch (e) {
+    msg.textContent = String(e);
+  }
+  renderAndroid();
+}
+$("android-build").addEventListener("click", () => startAndroid("build"));
+$("android-install").addEventListener("click", () => startAndroid("install"));
+$("android-push-game").addEventListener("click", () => startAndroid("push-game"));
+$("android-push-saves").addEventListener("click", () => startAndroid("push-saves"));
+$("android-recheck").addEventListener("click", refreshAndroid);
+$("android-cancel").addEventListener("click", () => invoke("cancel_android"));
+$("android-license-read").addEventListener("click", () => invoke("open_url", { url: URL_ANDROID_SDK_TERMS }));
+$("android-license").addEventListener("change", () => {
+  settings.androidSdkLicense = $<HTMLInputElement>("android-license").checked;
+  persist();
+  renderAndroid();
+});
+listen<string>("android-line", (ev) => {
+  const pre = $("android-log");
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+  pre.textContent += ev.payload + "\n";
+  if (pre.textContent.length > 400000) pre.textContent = pre.textContent.slice(-300000);
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+});
+listen<number>("android-exit", (ev) => {
+  androidRunning = false;
+  const msg = $("android-msg");
+  msg.textContent = ev.payload === 0 ? t("android.done") : t("android.failed", { code: ev.payload });
+  msg.className = ev.payload === 0 ? "small ok" : "small bad";
+  refreshAndroid();
 });
 
 // ---- install: 2. the port folder --------------------------------------------------
