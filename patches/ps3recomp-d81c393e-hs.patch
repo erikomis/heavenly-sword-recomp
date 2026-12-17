@@ -11892,10 +11892,10 @@ index 5dc2cfdd..2c5efb99 100644
 +}
 diff --git a/libs/video/rsx_metal_framegen.h b/libs/video/rsx_metal_framegen.h
 new file mode 100644
-index 00000000..8d0c7781
+index 00000000..4978dba2
 --- /dev/null
 +++ b/libs/video/rsx_metal_framegen.h
-@@ -0,0 +1,781 @@
+@@ -0,0 +1,786 @@
 +/*
 + * PS3_FRAMEGEN=1 -- MetalFX frame interpolation for the draw engine's Metal
 + * backend (included by rsx_metal_backend.m; everything here is file-local).
@@ -11959,7 +11959,12 @@ index 00000000..8d0c7781
 + * identity), each with an interpolator of its own; 1 should score best.
 + */
 +
-+#if !TARGET_OS_IPHONE && __has_include(<MetalFX/MetalFX.h>)
++/* MTLFXFrameInterpolator is in the macOS 26 SDK and later. MetalFX itself
++ * (macOS 13) is not enough: with the Command Line Tools of macOS 15 the
++ * build stopped here, so on an older SDK frame generation is left out and
++ * PS3_FRAMEGEN=1 says so (fg_encode). */
++#if !TARGET_OS_IPHONE && __has_include(<MetalFX/MetalFX.h>) && \
++    __has_include(<MetalFX/MTLFXFrameInterpolator.h>)
 +#  import <MetalFX/MetalFX.h>
 +#  define FG_HAVE 1
 +#else
@@ -12389,7 +12394,7 @@ index 00000000..8d0c7781
 +    return nil;
 +#else
 +    (void)cb; (void)j; (void)fin;
-+    fg_fail("built without MetalFX");
++    fg_fail("built with an SDK older than macOS 26");
 +    return nil;
 +#endif
 +}
