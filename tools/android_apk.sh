@@ -201,9 +201,13 @@ do_ffmpeg() {
     # it is built and installed through links without one. Only libavcodec and
     # libavutil come out (unversioned names on Android), which package_apk.sh
     # copies and hs_android.cpp dlopens by name.
-    local w=${TMPDIR:-/tmp}/heavenlysword-android-ffmpeg-$UID
-    case $w in *' '*) w=/tmp/heavenlysword-android-ffmpeg-$UID ;; esac
-    rm -rf "$w"; mkdir -p "$w"
+    # FFmpeg's configure cannot take a path with a space, and the deps folder
+    # has one ("Application Support"): build in a fresh private (0700) folder
+    # that links to it. mktemp makes it, so no one can plant it beforehand.
+    local base=${TMPDIR:-/tmp}
+    case $base in *' '*) base=/tmp ;; esac
+    local w
+    w=$(mktemp -d "${base%/}/hs-android-ffmpeg.XXXXXX") || fail "could not make a work folder for FFmpeg"
     untar_into "$REPLY" "$w/src"
     ln -sfn "$NDK" "$w/ndk"
     ln -sfn "$AD" "$w/ad"
