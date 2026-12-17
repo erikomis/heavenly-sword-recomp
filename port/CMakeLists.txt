@@ -190,7 +190,7 @@ elseif(PORT_ENABLE_SPU)
     endif()
 endif()
 
-add_executable(${PROJECT_NAME}
+set(HS_PORT_SOURCES
     main.cpp
     stubs.cpp
     aspect.cpp
@@ -199,6 +199,22 @@ add_executable(${PROJECT_NAME}
     ${RECOMP_SOURCES}
     ${SPU_SOURCES}
 )
+if(ANDROID)
+    # Android: the game is libmain.so, which SDLActivity loads after libSDL2.so
+    # and enters through SDL_main (android/). hs_android.cpp makes the folders,
+    # the environment and the log that tools/run.sh makes on the Mac. Same
+    # layout as the PES 2013 and Resistance ports on the same tablet.
+    add_library(${PROJECT_NAME} SHARED ${HS_PORT_SOURCES} hs_android.cpp)
+    set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME main)
+    target_link_libraries(${PROJECT_NAME} PRIVATE SDL2::SDL2 log android)
+    # Android 15 devices may use 16 KB pages: every LOAD segment is aligned to
+    # it. -Bsymbolic-functions binds the library's own calls inside it (no PLT
+    # hop through the dynamic linker for the glue every guest access uses).
+    target_link_options(${PROJECT_NAME} PRIVATE
+        "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,-Bsymbolic-functions")
+else()
+    add_executable(${PROJECT_NAME} ${HS_PORT_SOURCES})
+endif()
 
 # The lifted SPU sources use bare #include "spu_context.h". Scope that include
 # directory (and their flags) to those TUs alone: adding it to the whole target
@@ -328,7 +344,24 @@ if(NOT MSVC)
     set_property(SOURCE ${PS3RECOMP_SCAFFOLD} ${HLE_NID_TABLE} APPEND PROPERTY COMPILE_OPTIONS "-O2")
 endif()
 
+# Android: the NDK puts -g on every compile; on the lifted chunks that
+# multiplies the compiler's memory and the object size for symbols nobody
+# reads. HS_ANDROID_CPU is the target CPU for the whole game: the NDK default
+# is plain armv8-a, whose atomics go through outline helpers (LSE checked at
+# run time) and which leaves out dot product and half floats. armv8.2-a is
+# every phone since about 2018 (Snapdragon 845); the tuning is the
+# Snapdragon 8s Gen 4's cores (Cortex-X4 and A720).
+if(ANDROID)
+    set(HS_ANDROID_CPU "-march=armv8.2-a+fp16+dotprod;-mtune=cortex-a720" CACHE STRING
+        "Target CPU flags for the Android build")
+    target_compile_options(${PROJECT_NAME} PRIVATE ${HS_ANDROID_CPU})
+    target_compile_options(ps3recomp_runtime PRIVATE ${HS_ANDROID_CPU})
+    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-g0")
+endif()
+
 # ---------------------------------------------------------------------------
 # Install
 # ---------------------------------------------------------------------------
-install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
+if(NOT ANDROID)
+    install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)
+endif()

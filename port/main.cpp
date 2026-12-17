@@ -57,6 +57,9 @@
 
 static int quit_signal_take(void);   /* SIGINT/SIGTERM asked to quit (below) */
 
+#if defined(__ANDROID__)
+#include <pthread.h>
+#endif
 #if defined(__APPLE__)
 #include <pthread.h>
 #include <pthread/qos.h>
@@ -78,7 +81,13 @@ static int quit_signal_take(void);   /* SIGINT/SIGTERM asked to quit (below) */
 extern "C" {
 uint32_t ppu_load_elf(const char* path);      /* ELF -> guest RAM, returns entry OPD */
 extern "C" void hs_apply_aspect(void);       /* aspect.cpp: PS3_ASPECT (hor+, vert+) */
+#if defined(__APPLE__)
 extern "C" int  rsx_metal_screen_px(unsigned* w, unsigned* h);   /* toolkit: PS3_ASPECT=auto */
+#else
+/* No Metal: the screen's shape comes from hs_android.cpp (PS3_ASPECT), not
+ * from here. */
+static int rsx_metal_screen_px(unsigned*, unsigned*) { return 0; }
+#endif
 void     ppu_recomp_register(void);           /* generated: lifted table -> address map */
 void     ppu_hle_init(void);                  /* firmware import NID -> HLE handler */
 void     ppu_sysprx_register(void);           /* boot-critical CRT (sys_initialize_tls, ...) */
@@ -151,6 +160,17 @@ extern "C" int  rsx_metal_backend_pump_messages(void);
 #  define rsx_backend_present rsx_metal_backend_present
 #  define rsx_backend_pump    rsx_metal_backend_pump_messages
 #  define RSX_BACKEND_NAME    "Metal"
+#elif defined(__ANDROID__) && defined(PS3RECOMP_RSX_VULKAN)
+/* Android: the Vulkan backend, with its SDL window (hs_android.cpp sets
+ * PS3RECOMP_VK_WINDOW and the guest-program path, as the PES 2013 and
+ * Resistance ports do on the same tablet). */
+extern "C" int  rsx_vulkan_backend_init(uint32_t w, uint32_t h, const char* title);
+extern "C" void rsx_vulkan_backend_present(void);
+extern "C" int  rsx_vulkan_backend_pump_messages(void);
+#  define rsx_backend_init    rsx_vulkan_backend_init
+#  define rsx_backend_present rsx_vulkan_backend_present
+#  define rsx_backend_pump    rsx_vulkan_backend_pump_messages
+#  define RSX_BACKEND_NAME    "Vulkan"
 #else
 extern "C" int  rsx_null_backend_init(uint32_t w, uint32_t h, const char* title);
 extern "C" void rsx_null_backend_present(void);
@@ -649,8 +669,20 @@ static void hs_defaults(void)
     }
 }
 
+#ifdef __ANDROID__
+/* SDLActivity enters libmain.so through SDL_main (C linkage). hs_android.cpp
+ * makes the folders, the log and the environment tools/run.sh makes on the
+ * Mac, and hands back the argv run.sh would pass. */
+extern "C" int SDL_main(int argc, char** argv);
+void hs_android_setup(int* argc, char*** argv);
+#define main SDL_main
+#endif
+
 int main(int argc, char** argv)
 {
+#ifdef __ANDROID__
+    hs_android_setup(&argc, &argv);
+#endif
     hs_defaults();
 #ifdef __APPLE__
     /* A game, not background work: new threads inherit this. By default macOS lets a
@@ -761,6 +793,31 @@ int main(int argc, char** argv)
         pthread_attr_destroy(&attr);
         while (!__atomic_load_n(&ba.done, __ATOMIC_ACQUIRE))
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+        pthread_join(th, nullptr);
+        rc = ba.rc;
+    }
+#elif defined(__ANDROID__)
+    /* SDL_main runs on a Java thread with a small stack; lifted code recurses
+     * on the host stack as deep as the guest does. Its own thread, with the
+     * 256 MB every other guest thread gets (mapped, committed as used). */
+    {
+        struct boot_args { uint32_t entry; uint32_t stack_top; int rc; };
+        static boot_args ba;
+        ba.entry = entry; ba.stack_top = STACK_TOP; ba.rc = 0;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 256u * 1024u * 1024u);
+        pthread_t th;
+        auto body = [](void* a) -> void* {
+            boot_args* b = (boot_args*)a;
+            b->rc = ppu_run(b->entry, b->stack_top);
+            return nullptr;
+        };
+        if (pthread_create(&th, &attr, body, &ba) != 0) {
+            fprintf(stderr, "[boot] could not start the guest thread\n");
+            return 1;
+        }
+        pthread_attr_destroy(&attr);
         pthread_join(th, nullptr);
         rc = ba.rc;
     }

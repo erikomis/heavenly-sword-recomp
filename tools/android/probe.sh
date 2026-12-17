@@ -1,0 +1,67 @@
+#!/bin/zsh
+# A timed test run on the tablet, the Android twin of tools/probe.sh: holds the
+# shared tablet lock, starts the game, takes a screenshot every PROBE_SNAP
+# seconds, and keeps the game's own log and logcat.
+#
+#   tools/android/probe.sh <label> <seconds> [VAR=value ...]
+#
+# VAR=value pairs go into the app's env.txt for this run only (the previous
+# env.txt is put back afterwards). Writes cache/android-probe/<label>.log (the
+# game's stdout/stderr), <label>.logcat, <label>_t<sec>.png and
+# <label>.meta.txt (APK and libmain.so hashes, the device).
+#
+#   PROBE_SNAP=<n>   screenshot interval in seconds (default 30; 0 = only at the end)
+export PATH=/opt/homebrew/bin:$PATH
+here=${0:A:h}; source "$here/../env.sh"; source "$here/device.sh"
+PKG=io.github.heavenlyswordrecomp
+label=${1:?label}; secs=${2:?seconds}; shift 2
+out=$HS_ROOT/cache/android-probe; mkdir -p "$out"
+snap=${PROBE_SNAP:-30}
+
+hs_device_lock "probe $label ${secs}s" || exit 2
+adb shell run-as $PKG true 2>/dev/null || { print -u2 "probe: $PKG is not installed (tools/android/install.sh)"; exit 1; }
+
+{
+    echo "label $label, ${secs}s, $(date '+%Y-%m-%d %H:%M:%S')"
+    echo "device $(adb shell getprop ro.product.model | tr -d '\r') android $(adb shell getprop ro.build.version.release | tr -d '\r')"
+    apk=$HS_ROOT/build/android-arm64/heavenlysword.apk
+    [ -f "$apk" ] && echo "apk $(shasum -a 256 "$apk" | cut -c1-16) $(stat -f %Sm "$apk")"
+    so=$HS_ROOT/build/android-arm64/port/libmain.so
+    [ -f "$so" ] && echo "libmain.so $(shasum -a 256 "$so" | cut -c1-16)"
+    echo "env: $*"
+} > "$out/$label.meta.txt"
+
+on_dev() { adb shell run-as $PKG sh -c "'$1'"; }
+on_dev "[ -f files/env.txt ] && cp files/env.txt files/env.txt.probe-saved; : > files/env.txt.new"
+for kv in "$@"; do
+    printf '%s\n' "$kv" | adb exec-in run-as $PKG sh -c "cat >> files/env.txt.new"
+done
+on_dev "cat files/env.txt.probe-saved 2>/dev/null > files/env.txt; cat files/env.txt.new >> files/env.txt; rm files/env.txt.new"
+
+adb shell am force-stop $PKG
+adb logcat -c
+adb logcat -v time > "$out/$label.logcat" 2>/dev/null &
+lc=$!
+restore() {
+    kill $lc 2>/dev/null
+    adb shell am force-stop $PKG
+    on_dev "if [ -f files/env.txt.probe-saved ]; then mv files/env.txt.probe-saved files/env.txt; else rm -f files/env.txt; fi"
+}
+trap 'restore; rm -rf "$HS_DEVICE_LOCK"' EXIT INT TERM
+
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell am start -n $PKG/.HSActivity >/dev/null
+echo "probe: $label started for ${secs}s"
+t=0
+while (( t < secs )); do
+    step=$(( snap > 0 && snap < secs - t ? snap : secs - t ))
+    sleep $step; (( t += step ))
+    if (( snap > 0 || t >= secs )); then
+        adb exec-out screencap -p > "$out/${label}_t${t}.png" 2>/dev/null
+    fi
+    pid=$(adb shell pidof $PKG | tr -d '\r')
+    if [ -z "$pid" ]; then echo "probe: the game is not running at ${t}s"; break; fi
+done
+on_dev "cat files/log/boot-last.log" > "$out/$label.log" 2>/dev/null
+echo "probe: log $out/$label.log ($(wc -l < "$out/$label.log" | tr -d ' ') lines), $(ls "$out"/${label}_t*.png 2>/dev/null | wc -l | tr -d ' ') screenshots"
+grep -E "FATAL|Fatal signal|SIGSEGV|SIGBUS|SIGABRT|backtrace" "$out/$label.logcat" | head -5
