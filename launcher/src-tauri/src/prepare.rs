@@ -245,8 +245,24 @@ struct ImageIds {
 fn image_ids(p: &Path) -> Result<ImageIds, String> {
     let mut f = fs::File::open(p).map_err(|e| format!("Couldn't read {}: {e}", p.display()))?;
     let (block, lba, size) = iso_root(&mut f).ok_or_else(|| format!("{} isn't a disc image (.iso): pick your Heavenly Sword disc image or its folder.", p.display()))?;
-    let root = iso_dir(&mut f, block, lba, size);
     let find = |es: &[IsoEntry], n: &str| es.iter().position(|e| e.name.eq_ignore_ascii_case(n));
+    let has_game = |es: &[IsoEntry]| find(es, "PS3_GAME").is_some_and(|i| es[i].dir);
+    let mut root = iso_dir(&mut f, block, lba, size);
+    if !has_game(&root) {
+        // the game in a folder of its own, one level down (disc_root_of): a
+        // disc's (with PS3_DISC.SFB) first, then by name
+        let mut subs: Vec<(bool, String, Vec<IsoEntry>)> = Vec::new();
+        for e in root.iter().filter(|e| e.dir) {
+            let es = iso_dir(&mut f, block, e.lba, e.size);
+            if has_game(&es) {
+                subs.push((find(&es, "PS3_DISC.SFB").is_none(), e.name.clone(), es));
+            }
+        }
+        subs.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        if let Some((_, _, es)) = subs.into_iter().next() {
+            root = es;
+        }
+    }
     let game = find(&root, "PS3_GAME").filter(|&i| root[i].dir).ok_or_else(|| format!("{} isn't a PS3 game disc (it has no PS3_GAME folder).", p.display()))?;
     let sfb_id = find(&root, "PS3_DISC.SFB")
         .filter(|&i| !root[i].dir)
@@ -1362,6 +1378,53 @@ mod tests {
         img[20 * s..20 * s + game.len()].copy_from_slice(&game);
         img[21 * s..21 * s + sfo.len()].copy_from_slice(&sfo);
         img
+    }
+
+    /// fake_iso's disc one level down: the root (sector 18) holds
+    /// "HEAVENLY SWORD/" (sector 22: PS3_DISC.SFB and PS3_GAME/) and
+    /// "UPDATE/" (sector 23: a package), as issue #1's image does.
+    fn fake_nested_iso(sfb_id: &str, sfo_id: &str) -> Vec<u8> {
+        let s = 2048usize;
+        let mut img = fake_iso(sfb_id, sfo_id);
+        img.resize(25 * s, 0);
+        let sfb_len = sfb(sfb_id).len() as u32;
+        img[18 * s..19 * s].fill(0);
+        let root: Vec<u8> = [rec(18, 2048, true, &[0]), rec(18, 2048, true, &[1]), rec(22, 2048, true, b"HEAVENLY SWORD"), rec(23, 2048, true, b"UPDATE")].concat();
+        img[18 * s..18 * s + root.len()].copy_from_slice(&root);
+        let game: Vec<u8> = [rec(22, 2048, true, &[0]), rec(18, 2048, true, &[1]), rec(19, sfb_len, false, b"PS3_DISC.SFB;1"), rec(20, 2048, true, b"PS3_GAME")].concat();
+        img[22 * s..22 * s + game.len()].copy_from_slice(&game);
+        let upd: Vec<u8> = [rec(23, 2048, true, &[0]), rec(18, 2048, true, &[1]), rec(24, 16, false, b"PATCH.PKG;1")].concat();
+        img[23 * s..23 * s + upd.len()].copy_from_slice(&upd);
+        img
+    }
+
+    #[test]
+    fn nested_disc_images() {
+        let d = tmp("iso-nested");
+        let good = d.join("Heavenly Sword + Update.iso");
+        fs::write(&good, fake_nested_iso("BCUS-98132", "BCUS98132")).unwrap();
+        assert_eq!(check_copy(&good).unwrap(), (GameCopy::Image(good.clone()), "01.00".to_string()));
+        let other = d.join("eu.iso");
+        fs::write(&other, fake_nested_iso("BCES-00065", "BCUS98132")).unwrap();
+        assert!(check_copy(&other).unwrap_err().contains("BCES-00065"), "the nested PS3_DISC.SFB is checked");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn nested_disc_folders() {
+        let d = tmp("folder-nested");
+        let top = d.join("mounted");
+        let disc = top.join("Heavenly Sword");
+        fs::create_dir_all(disc.join("PS3_GAME/USRDIR")).unwrap();
+        fs::write(disc.join("PS3_GAME/PARAM.SFO"), sfo("BCUS98132")).unwrap();
+        fs::write(disc.join("PS3_GAME/USRDIR/EBOOT.BIN"), b"x").unwrap();
+        fs::write(disc.join("PS3_DISC.SFB"), sfb("BCUS-98132")).unwrap();
+        // an update's PS3_GAME, first by name but no disc: passed over
+        fs::create_dir_all(top.join("A Update/PS3_GAME")).unwrap();
+        fs::write(top.join("A Update/PS3_GAME/PARAM.SFO"), sfo("BCUS98132")).unwrap();
+        assert_eq!(check_copy(&top).unwrap().0, GameCopy::Folder(disc.clone()));
+        assert_eq!(disc_root_of(&top), Some(disc.clone()));
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

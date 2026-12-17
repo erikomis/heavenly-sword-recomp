@@ -503,14 +503,26 @@ fn s(p: &Path) -> String {
 // The disc
 // ---------------------------------------------------------------------------
 
-/// A folder that holds a PS3 disc's PS3_GAME/ (or is PS3_GAME itself).
+/// A folder that holds a PS3 disc's PS3_GAME/ (or is PS3_GAME itself), or
+/// whose folder one level down does: some images hold the game in a folder of
+/// its own, next to others (e.g. "Heavenly Sword/PS3_GAME" and "Update/").
+/// Of several, a disc's (with PS3_DISC.SFB) before an update's, then by name.
 fn disc_root_of(p: &Path) -> Option<PathBuf> {
     if p.join("PS3_GAME/PARAM.SFO").is_file() {
         Some(p.to_path_buf())
     } else if p.file_name().is_some_and(|n| n == "PS3_GAME") && p.join("PARAM.SFO").is_file() {
         p.parent().map(Path::to_path_buf)
     } else {
-        None
+        let mut subs: Vec<PathBuf> = fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path())
+            .filter(|d| d.join("PS3_GAME/PARAM.SFO").is_file())
+            .collect();
+        subs.sort_by_key(|d| (!d.join("PS3_DISC.SFB").is_file(), d.clone()));
+        subs.into_iter().next()
     }
 }
 
@@ -528,10 +540,12 @@ fn volume_roots() -> Vec<PathBuf> {
     }
 }
 
-/// Mounted volumes that are this game's disc (as tools/env.sh finds them).
+/// Mounted volumes that are this game's disc (as tools/env.sh finds them),
+/// as their disc roots (disc_root_of: the volume, or its game's folder).
 fn mounted_discs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = volume_roots()
         .into_iter()
+        .filter_map(|p| disc_root_of(&p))
         .filter(|p| p.join("PS3_GAME/USRDIR/EBOOT.BIN").is_file() && disc_title_id(p).as_deref() == Some(TITLE_ID))
         .collect();
     v.sort();
