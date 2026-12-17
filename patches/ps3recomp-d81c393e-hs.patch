@@ -21703,10 +21703,10 @@ index a8e668dd..2b7bb3ac 100644
   * faults at the edge instead of walking into whatever precedes the mapping.
 diff --git a/runtime/platform/host_worker_qos.h b/runtime/platform/host_worker_qos.h
 new file mode 100644
-index 00000000..623df627
+index 00000000..23607c55
 --- /dev/null
 +++ b/runtime/platform/host_worker_qos.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,50 @@
 +#ifndef PS3_HOST_WORKER_QOS_H
 +#define PS3_HOST_WORKER_QOS_H
 +/* Optional scheduling request for actual game worker entry points, once per
@@ -21731,6 +21731,26 @@ index 00000000..623df627
 + int rc=pthread_set_qos_class_self_np(q,0);
 + if(rc){static int warned=0;if(__atomic_fetch_add(&warned,1,__ATOMIC_RELAXED)<4)fprintf(stderr,"[host worker qos] request failed: %d\n",rc);}
 + return rc;
++}
++#elif defined(__ANDROID__)
++/* Android has no QoS classes. What a game worker gets instead: 1 us timer
++ * slack (the default 50 us stretches every short sleep and timed wait), and a
++ * place in the port's ADPF performance-hint session, when the port provides
++ * one (weak: ps3_android_adpf_register_thread). PS3RECOMP_WORKER_QOS=0 skips
++ * both. */
++#include <stdint.h>
++#include <stdlib.h>
++#include <sys/prctl.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++extern __attribute__((weak)) void ps3_android_adpf_register_thread(int32_t tid);
++static inline int ps3_host_worker_qos_mode(void){return 0;}
++static inline int ps3_host_worker_qos(void){
++ const char*e=getenv("PS3RECOMP_WORKER_QOS");
++ if(e&&e[0]=='0'&&!e[1])return 0;
++ prctl(PR_SET_TIMERSLACK,1000UL,0,0,0);
++ if(ps3_android_adpf_register_thread)ps3_android_adpf_register_thread((int32_t)syscall(SYS_gettid));
++ return 0;
 +}
 +#else
 +static inline int ps3_host_worker_qos_mode(void){return 0;}
@@ -21797,7 +21817,7 @@ index 00000000..5341c453
 +int main(void) { return ps3_host_worker_qos(); }
 +#endif
 diff --git a/runtime/platform/win32_compat.c b/runtime/platform/win32_compat.c
-index de3a1ced..40843249 100644
+index de3a1ced..c276a8ee 100644
 --- a/runtime/platform/win32_compat.c
 +++ b/runtime/platform/win32_compat.c
 @@ -34,6 +34,7 @@
@@ -21852,12 +21872,17 @@ index de3a1ced..40843249 100644
  #else
      /* Apple Silicon has no thread affinity; QoS (above) is the lever there. */
      (void)pt; (void)mask;
-@@ -502,7 +523,7 @@ static void* thread_trampoline(void* p)
+@@ -502,7 +523,12 @@ static void* thread_trampoline(void* p)
      int prio = t->priority; DWORD_PTR aff = t->affinity;
      pthread_mutex_unlock(&s_lock);
  
 -    if (prio != THREAD_PRIORITY_NORMAL) apply_priority(pthread_self(), t->tid, prio, 1);
 +    if (prio != THREAD_PRIORITY_NORMAL || ps3_host_worker_qos_mode()) apply_priority(pthread_self(), t->tid, prio, 1);
++#if defined(__ANDROID__)
++    /* Win32-style threads are the SPU thread-group and SPURS workers: they
++     * join the timer-slack and ADPF setup too (host_worker_qos.h). */
++    if (prio >= THREAD_PRIORITY_NORMAL) ps3_host_worker_qos();
++#endif
      if (aff) apply_affinity(pthread_self(), aff);
  
      DWORD rc = t->fn ? t->fn(t->arg) : (DWORD)t->fn_crt(t->arg);

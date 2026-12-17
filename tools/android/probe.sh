@@ -65,3 +65,11 @@ done
 on_dev "cat files/log/boot-last.log" > "$out/$label.log" 2>/dev/null
 echo "probe: log $out/$label.log ($(wc -l < "$out/$label.log" | tr -d ' ') lines), $(ls "$out"/${label}_t*.png 2>/dev/null | wc -l | tr -d ' ') screenshots"
 grep -E "FATAL|Fatal signal|SIGSEGV|SIGBUS|SIGABRT|backtrace" "$out/$label.logcat" | head -5
+# An exit with no crash and no tombstone is usually the low-memory killer
+# (lmkd), which kills even a foreground app once zram swap runs out (seen
+# with inFAMOUS on this tablet). The -b all buffers carry its verdict.
+adb logcat -d -b all 2>/dev/null | grep -E "killinfo|am_proc_died|SwapFreeLow|lowmemorykiller" \
+    | grep -iE "$PKG|SwapFreeLow" > "$out/$label.lmk" || true
+[ -s "$out/$label.lmk" ] && { echo "probe: low-memory killer lines ($out/$label.lmk):"; head -3 "$out/$label.lmk"; }
+adb shell dumpsys meminfo $PKG 2>/dev/null | grep -E "TOTAL PSS|TOTAL RSS|Graphics:|Native Heap:" > "$out/$label.mem" || true
+exit 0

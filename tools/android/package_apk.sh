@@ -69,6 +69,19 @@ if [ -z "$PH" ]; then
     "$LLVM/bin/llvm-strip" --strip-unneeded -o "$out/stage/lib/arm64-v8a/libmain.so" "$ABUILD/port/libmain.so" || die "strip libmain.so failed"
     "$LLVM/bin/llvm-strip" --strip-unneeded -o "$out/stage/lib/arm64-v8a/libSDL2.so" "$ABUILD/sdl2/libSDL2.so" || die "strip libSDL2.so failed"
     cp "$LLVM/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$out/stage/lib/arm64-v8a/"
+    # FFmpeg for the PAMF movies (H.264), dlopen'd by name (hs_android.cpp);
+    # the Bink ones are decoded by the game's own lifted code. Without it the
+    # two PAMF movies are skipped.
+    FF=${HS_FFMPEG_ANDROID:-}
+    [ -z "$FF" ] && [ -n "$DEPS" ] && [ -d "$DEPS/ffmpeg" ] && FF=$DEPS/ffmpeg
+    [ -z "$FF" ] && [ -d /Users/Shared/r1android/ffmpeg-android ] && FF=/Users/Shared/r1android/ffmpeg-android
+    if [ -f "$FF/lib/libavcodec.so" ] && [ -f "$FF/lib/libavutil.so" ]; then
+        for l in libavcodec.so libavutil.so; do
+            "$LLVM/bin/llvm-strip" --strip-unneeded -o "$out/stage/lib/arm64-v8a/$l" "$FF/lib/$l" || die "strip $l failed"
+        done
+    else
+        echo "package: no FFmpeg for Android (HS_FFMPEG_ANDROID): the PAMF movies will be skipped"
+    fi
 else
     echo "package: PLACEHOLDER (no native libraries; it cannot run the game)"
 fi

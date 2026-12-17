@@ -251,11 +251,31 @@ static void pace_note(unsigned long long t0, unsigned long long t1)
     n = 0; worst_present = 0; window_start = t1;
 }
 
+#ifdef __ANDROID__
+extern "C" void hs_android_frame(int64_t target_ns, int64_t actual_ns);   /* hs_android.cpp */
+#endif
+
 static void present_guest_frame(void)
 {
     const unsigned long long t0 = mono_us();
     rsx_backend_present();
-    pace_note(t0, mono_us());
+    const unsigned long long t1 = mono_us();
+    pace_note(t0, t1);
+#ifdef __ANDROID__
+    /* ADPF wants each frame's duration against the budget: present to present.
+     * A 30 fps budget with headroom (the Resistance port's 28 ms); a gap over
+     * 250 ms is a load or a pause, not a frame. */
+    {
+        static unsigned long long prev;
+        static int64_t target_ns = -1;
+        if (target_ns < 0) {
+            const char* e = getenv("HS_ADPF_TARGET_MS");
+            target_ns = (int64_t)((e && *e ? atof(e) : 28.0) * 1e6);
+        }
+        if (prev && t1 - prev < 250000ull) hs_android_frame(target_ns, (int64_t)(t1 - prev) * 1000);
+        prev = t1;
+    }
+#endif
     /* This thread increments and guest threads read, so interlocked rather
      * than a volatile ++, which on arm64 is neither atomic nor a fence. */
     InterlockedIncrement(&g_frames_presented);
@@ -810,6 +830,8 @@ int main(int argc, char** argv)
         pthread_t th;
         auto body = [](void* a) -> void* {
             boot_args* b = (boot_args*)a;
+            /* The guest's main thread: the frame's critical path (ADPF). */
+            ps3_host_worker_qos();
             b->rc = ppu_run(b->entry, b->stack_top);
             return nullptr;
         };
