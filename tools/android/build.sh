@@ -32,7 +32,15 @@ refuse() { print -u2 "android build: REFUSED: $*"; exit 2; }
 
 SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 [ -z "$SDK" ] && [ -n "$DEPS" ] && [ -d "$DEPS/sdk" ] && SDK=$DEPS/sdk
-[ -z "$SDK" ] && [ -d /Users/Shared/r1android/toolchains/sdk ] && SDK=/Users/Shared/r1android/toolchains/sdk
+# A shared fallback is only used when this user owns it and nobody else can
+# write to it: its libraries and tools end up inside the APK.
+hs_own_dir() {
+    [ -d "$1" ] || return 1
+    local owner perm
+    owner=$(stat -f %Su "$1" 2>/dev/null) && perm=$(stat -f %Lp "$1" 2>/dev/null) || return 1
+    [ "$owner" = "$(id -un)" ] && (( (8#$perm & 8#022) == 0 ))
+}
+[ -z "$SDK" ] && hs_own_dir /Users/Shared/r1android/toolchains/sdk && SDK=/Users/Shared/r1android/toolchains/sdk
 [ -z "$SDK" ] && [ -d "$HOME/Android/sdk" ] && SDK=$HOME/Android/sdk
 [ -z "$ANDROID_NDK" ] && ANDROID_NDK=${ANDROID_NDK_HOME:-$(print -l $SDK/ndk/*(N/) | tail -1)}
 [ -f "$ANDROID_NDK/build/cmake/android.toolchain.cmake" ] || refuse "no NDK at '$ANDROID_NDK' (ANDROID_NDK=...)"
