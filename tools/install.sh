@@ -47,6 +47,14 @@ if [ ! -x "$HS_BUILD/HeavenlySwordRecomp" ]; then
         fail "not enough free disk space: $free_gb GB free, about $NEED_GB GB are needed. Free some space and run this again."
 fi
 xcode-select -p >/dev/null 2>&1 || fail "Apple's Command Line Tools are missing: run xcode-select --install, then this again."
+# Apple Silicon needs the Homebrew for Apple Silicon, in /opt/homebrew. A
+# Homebrew only in /usr/local is the Intel one, left over from migrating an
+# Intel Mac. Its SDL2 and the other libraries are x86_64, and a player's build
+# against them stopped in cellAudio.c at immintrin.h.
+if [[ $OSTYPE == darwin* ]] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] &&
+   [ ! -x /opt/homebrew/bin/brew ] && [ -x /usr/local/bin/brew ]; then
+    fail "Homebrew for Apple Silicon is missing: this Mac's Homebrew (/usr/local) is the one for Intel Macs, and the game builds with Apple Silicon libraries from /opt/homebrew. Install Homebrew from https://brew.sh (on this Mac it goes to /opt/homebrew), then run this again."
+fi
 missing=()
 for f in cmake ninja sdl2 glslang spirv-cross spirv-tools ffmpeg python@3.12; do
     brew list --versions $f >/dev/null 2>&1 || missing+=($f)

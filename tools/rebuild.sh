@@ -78,10 +78,24 @@ for s in $steps; do
         "$here/lift_jobmods.sh" ;;
     build)
         say "build"
+        # On Apple Silicon nothing comes from /usr/local. Homebrew there is the
+        # Intel one, often left over from migrating an Intel Mac. A player's
+        # configure found an x86_64 SDL2 there, and the build stopped at
+        # immintrin.h: "This header is only meant to be used on x86". A
+        # configure that took anything from /usr/local is run again. The
+        # install prefix is not a dependency and does not count.
+        cfg=()
+        if [[ $OSTYPE == darwin* ]] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+            cfg=(-DCMAKE_IGNORE_PREFIX_PATH=/usr/local -DCMAKE_PREFIX_PATH=/opt/homebrew)
+            if grep -v '^CMAKE_INSTALL_PREFIX:' "$HS_BUILD/CMakeCache.txt" 2>/dev/null | grep -q '=/usr/local/'; then
+                echo "build: the last configure took libraries from /usr/local (Homebrew for Intel Macs); configuring again"
+                rm -f "$HS_BUILD/CMakeCache.txt" "$HS_BUILD/build.ninja"
+            fi
+        fi
         if [ ! -f "$HS_BUILD/build.ninja" ]; then
             cmake -S "$HS_ROOT/port" -B "$HS_BUILD" -G Ninja \
                   -DPS3RECOMP_DIR="$PS3RECOMP_DIR" -DRECOMP_DIR="$HS_RECOMP" \
-                  -DPython3_EXECUTABLE="$PY"
+                  -DPython3_EXECUTABLE="$PY" "${cfg[@]}"
         fi
         "$here/build.sh" --check
         "$here/build.sh"

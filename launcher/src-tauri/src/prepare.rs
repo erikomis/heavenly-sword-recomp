@@ -625,7 +625,7 @@ const NETWORK: &[&str] = &[
     "failed to download",
 ];
 
-const PLAYER: &[&str] = &["not enough free disk space", "command line tools are missing", "homebrew's build tools are missing", "python 3.12 missing"];
+const PLAYER: &[&str] = &["not enough free disk space", "command line tools are missing", "homebrew's build tools are missing", "homebrew for apple silicon is missing", "python 3.12 missing"];
 
 /// Why the install failed, from the step it stopped at and its last lines
 /// (tools/install.sh's "ERROR:" lines, as the window's installError tells
@@ -878,7 +878,7 @@ pub fn run_prepare(game: Option<&Path>) -> Exit {
     // Homebrew's build tools (the window's Install the build tools)
     rep.say(DEPS_FROM, "Checking the build tools (Homebrew)");
     let Some(brew) = find_brew() else {
-        rep.fail("Homebrew is needed for the build tools: install it from brew.sh, then set the game up again.");
+        rep.fail(if intel_brew_only() { INTEL_BREW } else { "Homebrew is needed for the build tools: install it from brew.sh, then set the game up again." });
         return Exit::NeedsPlayer;
     };
     let missing = brew_missing();
@@ -1118,6 +1118,9 @@ mod tests {
         assert_eq!(classify(Some("sources"), &["ERROR: could not download the port's sources. Check the internet connection and try again.".into()]), Exit::Sources);
         assert_eq!(classify(None, &["ERROR: not enough free disk space: 3 GB free, about 6 GB are needed. Free some space and run this again.".into()]), Exit::NeedsPlayer);
         assert_eq!(classify(None, &["ERROR: Homebrew's build tools are missing: brew install ninja (Homebrew itself: https://brew.sh), then run this again.".into()]), Exit::NeedsPlayer);
+        // install.sh's line and the launcher's own (INTEL_BREW) are both the player's to fix
+        assert_eq!(classify(Some("deps"), &["ERROR: Homebrew for Apple Silicon is missing: this Mac's Homebrew (/usr/local) is the one for Intel Macs, and the game builds with Apple Silicon libraries from /opt/homebrew. Install Homebrew from https://brew.sh (on this Mac it goes to /opt/homebrew), then run this again.".into()]), Exit::NeedsPlayer);
+        assert_eq!(classify(None, &[INTEL_BREW.into()]), Exit::NeedsPlayer);
         assert_eq!(classify(Some("stage"), &["ERROR: the disc is not mounted: mount your Heavenly Sword (BCUS98132) disc image, or put it at game_iso/, and run this again.".into()]), Exit::Copy);
         assert_eq!(classify(Some("build"), &["ninja: build stopped: subcommand failed.".into()]), Exit::Build);
         assert_eq!(classify(Some("lift"), &[]), Exit::Build);

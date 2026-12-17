@@ -1033,9 +1033,25 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&tool_path()).map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
+/// Homebrew. On Apple Silicon only the Homebrew for Apple Silicon, in
+/// /opt/homebrew. One in /usr/local is the Intel one, often left over from
+/// migrating an Intel Mac, and its libraries are x86_64. A player's build
+/// that found its SDL2 there stopped at immintrin.h ("only meant to be used on
+/// x86").
 fn find_brew() -> Option<PathBuf> {
-    ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].iter().map(PathBuf::from).find(|p| p.is_file())
+    let at: &[&str] = if cfg!(target_arch = "aarch64") { &["/opt/homebrew/bin/brew"] } else { &["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] };
+    at.iter().map(PathBuf::from).find(|p| p.is_file())
 }
+
+/// True when this Apple Silicon Mac has only the Intel Homebrew. find_brew
+/// passes over that one, and the player is told why.
+fn intel_brew_only() -> bool {
+    cfg!(target_arch = "aarch64") && find_brew().is_none() && Path::new("/usr/local/bin/brew").is_file()
+}
+
+/// What the player reads when intel_brew_only: install.sh's ERROR line says
+/// the same, and classify() reads it as the player's to fix.
+const INTEL_BREW: &str = "Homebrew for Apple Silicon is missing: this Mac's Homebrew (/usr/local) is the one for Intel Macs, and the game builds with Apple Silicon libraries from /opt/homebrew. Install Homebrew from brew.sh (on this Mac it goes to /opt/homebrew), then set the game up again.";
 
 fn brew_prefix() -> PathBuf {
     match find_brew() {
@@ -2342,7 +2358,9 @@ async fn check_prereqs() -> Prereqs {
         p.brew = find_brew().is_some();
         p.brew_missing = brew_missing();
         p.deps = p.brew_missing.is_empty();
-        add(if !p.brew {
+        add(if !p.brew && intel_brew_only() {
+            CheckItem::new("fail", "brew", "brewIntel", "only the Intel Homebrew (/usr/local): install Homebrew for Apple Silicon from brew.sh, it goes to /opt/homebrew")
+        } else if !p.brew {
             CheckItem::new("fail", "brew", "brewMissing", "Homebrew is not installed (brew.sh): the build tools come from it")
         } else if p.deps {
             CheckItem::new("ok", "deps", "depsBrew", "Homebrew's").path(&brew_prefix())
