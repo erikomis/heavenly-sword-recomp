@@ -155,6 +155,39 @@ From the ports above and from other Android recomps (research 2026-12-17):
 
   The fight's frames show the same scene, hair and cloth included. Now the
   RSX FIFO thread (78% of a core) and the main thread (70%) are the busiest.
+- 2026-12-18: the engine's vertex cache now keeps its geometry on the GPU
+  on Vulkan too (Metal had it, Vulkan's functions were never wired): one
+  256 MB host-visible pool, first fit, a released range reused only after a
+  GPU-idle point. A cache hit binds the pool instead of copying vertices and
+  indices into the batch rings. The engine's draws also skip a pipeline,
+  viewport, scissor or dynamic-state bind that repeats the previous draw's
+  in the same command buffer (descriptor sets never repeat here: the UBO
+  ring offsets change every draw). `VK_VBUF=0` and `VK_STATE_CACHE=0` turn
+  them off. RSX thread 17.1% -> 15.7% of all samples; the chapter 1 fight
+  (430-500 s) at 17.7 (ch1p, vertex cache) and 17.6 (ch1q, both) against
+  17.4 (ch1o); 18.6 in ch1v, the same build an hour later, so the noise
+  between runs is close to a frame. Frames and a video of the fight
+  (flicker_scan) show no change.
+
+  Where the main thread's frame goes, from an off-CPU profile
+  (`PROBE_PERF_OFFCPU=1`, ch1s): 36 ms running the game's own code, 12 ms
+  spinning on SPU job completion (func_00CAE0E8), 14 ms blocked:
+  sys_event_queue_receive, the lock-line mutex (cellSpursReadyCountStore
+  and stwcx. against the five job threads) and a guest `usleep(1)` retry
+  loop on a lock another thread holds. The 36 ms alone cap the fight at
+  about 27 fps, so the lifted PPU code itself is the next target.
+
+  Measured and dropped:
+  - `g_trampoline_fn` read through the context instead of a TLS descriptor
+    call (libmain.so is dlopen'd, so every thread-local access calls the
+    linker's resolver, ~3% of the main thread): the inlined check changes
+    every lifted function's control flow, which voids the IR PGO profile;
+    rebuilt with a fresh profile it ran 17.5 against 18.6 for the old build
+    in back-to-back runs (ch1w, ch1v).
+  - `PS3RECOMP_USLEEP_SPIN_US=20`: the usleep turns into sched_yield, the
+    wait stays (17.25 vs 17.0).
+  - Spinning 200 us instead of 20 before parking on the lock-line mutex:
+    16.5, worse.
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the
   game only times out in `GcKernel::Present()` every 4 s (ch1e/ch1f, a

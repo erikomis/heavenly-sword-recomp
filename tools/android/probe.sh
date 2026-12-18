@@ -20,6 +20,8 @@
 #                    reported on the Mac against the unstripped libraries
 #                    -> <label>.perf.txt (by thread, then by symbol)
 #   PROBE_PERF_G=1   record call stacks too (frame pointers), for who calls what
+#   PROBE_PERF_OFFCPU=1  count time off the CPU as well (--trace-offcpu): where
+#                    a thread blocks, not only where it runs; needs PROBE_PERF_G
 export PATH=/opt/homebrew/bin:$PATH
 here=${0:A:h}; source "$here/../env.sh"; source "$here/device.sh"
 PKG=io.github.heavenlyswordrecomp
@@ -88,7 +90,7 @@ fi
 if [ -n "${PROBE_PERF:-}" ]; then
     p_at=${PROBE_PERF%%:*}; p_dur=${PROBE_PERF#*:}
     ( sleep $p_at
-      adb shell simpleperf record --app $PKG -e cpu-clock -f 1000 --duration $p_dur ${PROBE_PERF_G:+--call-graph fp} \
+      adb shell simpleperf record --app $PKG -e cpu-clock -f 1000 --duration $p_dur ${PROBE_PERF_G:+--call-graph fp} ${PROBE_PERF_OFFCPU:+--trace-offcpu} \
           -o /data/local/tmp/hs_perf.data > "$out/$label.perf.rec" 2>&1
       adb pull /data/local/tmp/hs_perf.data "$out/$label.perf.data" >/dev/null 2>&1
       adb shell rm -f /data/local/tmp/hs_perf.data ) &
