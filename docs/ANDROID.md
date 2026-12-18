@@ -82,11 +82,9 @@ From the ports above and from other Android recomps (research 2026-12-17):
    instrumented APK, `pgo.sh pull`, `pgo.sh use`): +20% on the fight. The
    profile is made from a run of the owner's own game and stays in
    `cache/pgo`, like every other generated file.
-9. **SPU registers in host registers.** The job phase is now the frame's
-   bottleneck, and the lifted SPU code loads and stores `ctx->gpr` around
-   every instruction. A lifter that keeps a function's live SPU registers in
-   locals, written back at calls, channel operations and exits, would help
-   every port's jobs, not only this one's.
+9. **SPU registers in host registers** (done for the job modules, see State).
+   Next: the same for FMOD's mixer (13% of all CPU, on the slow cores) once
+   its output can be compared, and the policy module.
 
 ## State
 
@@ -139,6 +137,24 @@ From the ports above and from other Android recomps (research 2026-12-17):
   stores from func_0078DD30, then an indirect call to 0x00D00014) and
   crashed; the other three, and every -O3 run since the vertex-cache fix,
   did not. Until that is understood PGO stays opt-in.
+- 2026-12-18: the job modules are lifted with the guest registers in C
+  locals (`spu_lifter.py --promote-regs`), loaded on entry and written back
+  before every exit and call out, and with the float range checks made once
+  per run of statements instead of once per instruction
+  (`--defer-float-checks`: the run is redone with the exact helpers when a
+  lane fails, so the results are the exact ones). fceq/fcgt/fcmeq/fcmgt and
+  frest/frsqest got NEON forms (they were scalar loops on ARM64). The
+  cloth solver loop alone, on its own data: 73 ns a constraint, 53 with
+  the registers in locals and the NEON helpers, 34 with the deferred checks,
+  same registers and local store at the end. On the tablet (PGO build):
+
+  | build | fps |
+  |---|---|
+  | PGO, placement (ch1l) | 14.8 |
+  | PGO, placement, the job lift above (ch1m) | 16.8 |
+
+  The fight's frames show the same scene, hair and cloth included. Now the
+  RSX FIFO thread (78% of a core) and the main thread (70%) are the busiest.
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the
   game only times out in `GcKernel::Present()` every 4 s (ch1e/ch1f, a

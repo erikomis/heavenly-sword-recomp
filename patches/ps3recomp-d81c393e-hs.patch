@@ -22803,10 +22803,133 @@ index b68b18e8..2ecbeea7 100644
                static int _n = 0;
                if (PS3_LOG_FIRST(_n, 8))
 diff --git a/runtime/spu/spu_helpers.h b/runtime/spu/spu_helpers.h
-index 34c6c75d..01f42dfd 100644
+index 34c6c75d..78b2eb4e 100644
 --- a/runtime/spu/spu_helpers.h
 +++ b/runtime/spu/spu_helpers.h
-@@ -1876,8 +1876,31 @@ static inline u128 spu_cflts(u128 a, int i8) {
+@@ -1032,6 +1032,40 @@ SPU__NV_INLINE u128 spu_fm(u128 a, u128 b) { return spu__nv_rz() ? spu__rz_fm(a,
+ SPU__NV_INLINE u128 spu_fma(u128 a, u128 b, u128 c)  { return SPU__NV_FMA(a, b, c, 0, 0); }            /* a*b + c */
+ SPU__NV_INLINE u128 spu_fms(u128 a, u128 b, u128 c)  { return SPU__NV_FMA(a, b, c, 0, 0x80000000u); }  /* a*b - c */
+ SPU__NV_INLINE u128 spu_fnms(u128 a, u128 b, u128 c) { return SPU__NV_FMA(a, b, c, 0x80000000u, 0); }  /* c - a*b */
++/* Deferred checks (spu_lifter.py --defer-float-checks). A run of lifted statements between
++ * local-store writes, exits and calls is emitted twice. The first copy runs when the FPCR is
++ * in SPU_FLOAT_RZ's mode and uses these: the native operation and the flush of the
++ * spu__rz_* forms above, with each result's range test ANDed into *ok instead of a branch to
++ * the fix-up per instruction. When any lane of any of them failed, the lifted code restores
++ * the registers the run wrote and runs the second copy, the ordinary helpers, which give
++ * every lane its exact value. Where an spu__rz_* form keeps a zero product's lane without a
++ * fix-up (0 times an exponent-255 word is +0 there, NaN here), these fail the lane and the
++ * exact copy answers it: same result, slower path. */
++#define SPU_FD_FAST() spu__nv_rz()
++#define SPU_FD_INIT() vdupq_n_u32(0xFFFFFFFFu)
++#define SPU_FD_ALL(ok) spu__nv_all4(ok)
++typedef uint32x4_t spu_fd_ok;
++SPU__NV_INLINE u128 spu__fd_res(float32x4_t s, uint32x4_t* ok) {
++    *ok = vandq_u32(*ok, spu__nv_inrange(s));
++    return spu__nv_u128(spu__nv_flush(spu__nv_u(s)));
++}
++SPU__NV_INLINE u128 spu__fd_fa(uint32x4_t* ok, u128 a, u128 b, uint32_t negb) {
++    const float32x4_t x = spu__nv_f(vld1q_u32(a._u32)), y = spu__nv_f(veorq_u32(vld1q_u32(b._u32), vdupq_n_u32(negb)));
++    return spu__fd_res(vaddq_f32(x, y), ok);
++}
++SPU__NV_INLINE u128 spu__fd_fma(uint32x4_t* ok, u128 a, u128 b, u128 c, uint32_t negp, uint32_t negc) {
++    const float32x4_t x = spu__nv_f(veorq_u32(vld1q_u32(a._u32), vdupq_n_u32(negp))), y = spu__nv_f(vld1q_u32(b._u32));
++    const float32x4_t z = spu__nv_f(veorq_u32(vld1q_u32(c._u32), vdupq_n_u32(negc)));
++    return spu__fd_res(vfmaq_f32(z, x, y), ok);
++}
++SPU__NV_INLINE u128 spu_fa_d(uint32x4_t* ok, u128 a, u128 b) { return spu__fd_fa(ok, a, b, 0); }
++SPU__NV_INLINE u128 spu_fs_d(uint32x4_t* ok, u128 a, u128 b) { return spu__fd_fa(ok, a, b, 0x80000000u); }
++SPU__NV_INLINE u128 spu_fm_d(uint32x4_t* ok, u128 a, u128 b) {
++    return spu__fd_res(vmulq_f32(spu__nv_f(vld1q_u32(a._u32)), spu__nv_f(vld1q_u32(b._u32))), ok);
++}
++SPU__NV_INLINE u128 spu_fma_d(uint32x4_t* ok, u128 a, u128 b, u128 c)  { return spu__fd_fma(ok, a, b, c, 0, 0); }
++SPU__NV_INLINE u128 spu_fms_d(uint32x4_t* ok, u128 a, u128 b, u128 c)  { return spu__fd_fma(ok, a, b, c, 0, 0x80000000u); }
++SPU__NV_INLINE u128 spu_fnms_d(uint32x4_t* ok, u128 a, u128 b, u128 c) { return spu__fd_fma(ok, a, b, c, 0x80000000u, 0); }
+ #elif defined(__AVX2__) && !defined(SPU_SCALAR_HELPERS)
+ /* The NEON fast path above, on x86 with AVX2: the four lanes widened to one f64x4 (exact),
+  * the operation, the 29 low significand bits cleared, narrowed (exact). Same lane rules: an
+@@ -1253,6 +1287,19 @@ static inline u128 spu_fma(u128 a, u128 b, u128 c)  { return spu__fma_s(a, b, c)
+ static inline u128 spu_fms(u128 a, u128 b, u128 c)  { return spu__fms_s(a, b, c); }
+ static inline u128 spu_fnms(u128 a, u128 b, u128 c) { return spu__fnms_s(a, b, c); }
+ #endif
++#ifndef SPU_FD_FAST
++/* No deferred-check path on this host: lifted code's fast copy is dead code. */
++#define SPU_FD_FAST() 0
++#define SPU_FD_INIT() 1
++#define SPU_FD_ALL(ok) ((void)(ok), 1)
++typedef int spu_fd_ok;
++#define spu_fa_d(ok, a, b)       spu_fa(a, b)
++#define spu_fs_d(ok, a, b)       spu_fs(a, b)
++#define spu_fm_d(ok, a, b)       spu_fm(a, b)
++#define spu_fma_d(ok, a, b, c)   spu_fma(a, b, c)
++#define spu_fms_d(ok, a, b, c)   spu_fms(a, b, c)
++#define spu_fnms_d(ok, a, b, c)  spu_fnms(a, b, c)
++#endif
+ /* The exact path alone, for tests that check the fast path against it. */
+ SPU__SF_V2(spu_fa_ref, spu__fa_lane(x, y))
+ SPU__SF_V2(spu_fs_ref, spu__fa_lane(x, y ^ 0x80000000u))
+@@ -1294,6 +1341,27 @@ SPU__SSE_CMP(spu_fcgt,  _mm_cmpgt_epi32, spu__sse_key)
+ SPU__SSE_CMP(spu_fcmeq, _mm_cmpeq_epi32, spu__sse_mag)
+ SPU__SSE_CMP(spu_fcmgt, _mm_cmpgt_epi32, spu__sse_mag)
+ #undef SPU__SSE_CMP
++#elif defined(__ARM_NEON) && !defined(SPU_SCALAR_HELPERS)
++#include <arm_neon.h>
++/* NEON forms of the same keys (tests/test_spu_helpers.c checks them against the _ref
++ * loops). On ARM64 the references stayed scalar and branchy: a cloth solver loop in Heavenly
++ * Sword's chapter 1 jobs runs two fcgt per constraint. */
++static inline uint32x4_t spu__nc_mag(uint32x4_t x) {
++    return vandq_u32(vandq_u32(x, vdupq_n_u32(0x7FFFFFFFu)), vtstq_u32(x, vdupq_n_u32(0x7F800000u)));
++}
++static inline int32x4_t spu__nc_key(uint32x4_t x) {
++    const int32x4_t m = vreinterpretq_s32_u32(spu__nc_mag(x));
++    const int32x4_t neg = vshrq_n_s32(vreinterpretq_s32_u32(x), 31);
++    return vsubq_s32(veorq_s32(m, neg), neg);
++}
++#define SPU__NC_CMP(name, cmp, key) static inline u128 name(u128 a, u128 b) { \
++    uint32x4_t A, B; memcpy(&A, &a, 16); memcpy(&B, &b, 16); \
++    const uint32x4_t r = cmp(key(A), key(B)); u128 out; memcpy(&out, &r, 16); return out; }
++SPU__NC_CMP(spu_fceq,  vceqq_s32, spu__nc_key)
++SPU__NC_CMP(spu_fcgt,  vcgtq_s32, spu__nc_key)
++SPU__NC_CMP(spu_fcmeq, vceqq_u32, spu__nc_mag)
++SPU__NC_CMP(spu_fcmgt, vcgtq_u32, spu__nc_mag)
++#undef SPU__NC_CMP
+ #else
+ static inline u128 spu_fceq(u128 a, u128 b)  { return spu_fceq_ref(a, b); }
+ static inline u128 spu_fcgt(u128 a, u128 b)  { return spu_fcgt_ref(a, b); }
+@@ -1854,8 +1922,31 @@ static inline u128 spu_fi(u128 a, u128 b) {
+     r = vbicq_u32(r, vorrq_u32(vceqzq_u32(exp), vceqzq_u32(e2))); /* zero operand, underflow: +0 */
+     u128 out; memcpy(&out, &r, 16); return out;
+ }
+-static inline u128 spu_frest(u128 a)           { return spu_frest_ref(a); }
+-static inline u128 spu_frsqest(u128 a)         { return spu_frsqest_ref(a); }
++/* frest/frsqest: the reference's exponent rules four lanes at a time; the fraction comes from
++ * the hardware table one lane at a time (the index is 5 or 6 bits of each lane). */
++static inline uint32x4_t spu__ne_lut(const uint32_t* lut, uint32x4_t idx) {
++    const uint32_t f[4] = { lut[vgetq_lane_u32(idx, 0)], lut[vgetq_lane_u32(idx, 1)],
++                            lut[vgetq_lane_u32(idx, 2)], lut[vgetq_lane_u32(idx, 3)] };
++    return vandq_u32(vld1q_u32(f), vdupq_n_u32(0x7FFFFFu));
++}
++static inline u128 spu_frest(u128 a) {
++    uint32x4_t x; memcpy(&x, &a, 16);
++    const uint32x4_t exp  = vandq_u32(vshrq_n_u32(x, 23), vdupq_n_u32(0xFFu));
++    const uint32x4_t frac = spu__ne_lut(spu_frest_fraction_lut, vandq_u32(vshrq_n_u32(x, 18), vdupq_n_u32(0x1Fu)));
++    uint32x4_t rexp = vbicq_u32(vsubq_u32(vdupq_n_u32(253u), exp), vcgtq_u32(exp, vdupq_n_u32(252u)));
++    rexp = vbslq_u32(vceqzq_u32(exp), vdupq_n_u32(255u), rexp);
++    const uint32x4_t r = vorrq_u32(vorrq_u32(vandq_u32(x, vdupq_n_u32(0x80000000u)), vshlq_n_u32(rexp, 23)), frac);
++    u128 out; memcpy(&out, &r, 16); return out;
++}
++static inline u128 spu_frsqest(u128 a) {
++    uint32x4_t x; memcpy(&x, &a, 16);
++    const uint32x4_t exp  = vandq_u32(vshrq_n_u32(x, 23), vdupq_n_u32(0xFFu));
++    const uint32x4_t frac = spu__ne_lut(spu_frsqest_fraction_lut, vandq_u32(vshrq_n_u32(x, 18), vdupq_n_u32(0x3Fu)));
++    uint32x4_t rexp = vsubq_u32(vdupq_n_u32(190u), vshrq_n_u32(vaddq_u32(exp, vdupq_n_u32(1u)), 1));
++    rexp = vbslq_u32(vceqzq_u32(exp), vdupq_n_u32(255u), rexp);
++    const uint32x4_t r = vorrq_u32(vshlq_n_u32(rexp, 23), frac);
++    u128 out; memcpy(&out, &r, 16); return out;
++}
+ /* cflts, scales 0..127: scaling by 2^scale is exact or overflows (an infinity, or
+  * FLT_MAX under round-toward-zero, both of which FCVTZS saturates like the SPU), and an
+  * underflow truncates to 0 either way. FCVTZS truncates toward zero and saturates
+@@ -1876,8 +1967,31 @@ static inline u128 spu_cflts(u128 a, int i8) {
      u128 out; memcpy(&out, &r, 16); return out;
  }
  static inline u128 spu_cfltu(u128 a, int i8)   { return spu_cfltu_ref(a, i8); }
@@ -23139,6 +23262,27 @@ index 00000000..22ba5d95
 +    return 77;
 +#endif
 +}
+diff --git a/runtime/spu/tests/test_spu_float_est.c b/runtime/spu/tests/test_spu_float_est.c
+index 0cda949f..a775fdd1 100644
+--- a/runtime/spu/tests/test_spu_float_est.c
++++ b/runtime/spu/tests/test_spu_float_est.c
+@@ -1,4 +1,4 @@
+-/* The vector spu_fi/frest/frsqest/cflts/cfltu/csflt/cuflt (AVX2 on x86) must be bit-identical
++/* The vector spu_fi/frest/frsqest/cflts/cfltu/csflt/cuflt (AVX2 on x86) (NEON on ARM64) must be bit-identical
+  * to the scalar references (spu_*_ref) for every input: random words, ordinary floats, the
+  * normal/extended-range boundaries, zeros and denormals, integers of every magnitude, and every
+  * scale immediate. Prints a rough speed comparison too. Build on x86 with AVX2:
+@@ -62,8 +62,8 @@ static void report(const char* op, int imm, u128 a, u128 b, u128 got, u128 want)
+ 
+ int main(void)
+ {
+-#if !(defined(__AVX2__) && !defined(__ARM_NEON) && !defined(SPU_SCALAR_HELPERS))
+-    puts("test_spu_float_est: no AVX2, nothing to compare");
++#if !((defined(__AVX2__) || defined(__ARM_NEON)) && !defined(SPU_SCALAR_HELPERS))
++    puts("test_spu_float_est: no AVX2 or NEON, nothing to compare");
+     return 0;
+ #else
+     const long N = 2000000;
 diff --git a/runtime/syscalls/lv2_register.c b/runtime/syscalls/lv2_register.c
 index 6879b0ea..db878f4a 100644
 --- a/runtime/syscalls/lv2_register.c
@@ -82149,6 +82293,247 @@ index 6a6d9d9a..c32aea22 100644
              if spr_field is None:
                  return f"/* {mn} {insn.operands}: unsupported SPR -- no-op */;"
              if mn == "mfspr":
+diff --git a/tools/spu_lifter.py b/tools/spu_lifter.py
+index 1602cc7b..13810509 100644
+--- a/tools/spu_lifter.py
++++ b/tools/spu_lifter.py
+@@ -225,6 +225,167 @@ def _drain_ret_open(ret: str) -> str:
+ _DRAIN_RET_CLOSE = "ctx->drain_ret_pc = _dr; "
+ 
+ 
++# ---------------------------------------------------------------------------
++# Register promotion (--promote-regs, or SPU_LIFT_PROMOTE_REGS=1)
++# ---------------------------------------------------------------------------
++# Lifted code names every guest register as ctx->gpr[N], a slot in memory the
++# compiler must keep current: any store through a byte pointer (each local-store
++# write) may alias it, and so may every call. A hot loop then loads its operands
++# and stores its result around every instruction. Promotion gives each register
++# a function local, loaded on entry and written back before control leaves the
++# function, so the compiler can keep the loop's values in host registers.
++#
++# Per statement:
++#   * plain (register operations, local-store reads and writes, gotos): use the
++#     locals.
++#   * leaving (SPU_DIRECT, SPU_RET, an indirect branch, a halt): the locals the
++#     function writes are stored to ctx first, then it leaves as before.
++#   * calling out with ctx (channels, stop, brsl/bisl calls, anything else that
++#     is not a known inline helper): the statement keeps its ctx->gpr form and
++#     runs on ctx, between a store of the written locals and a reload of all of
++#     them, so the callee sees and changes the real register file.
++# The local-store helpers' diagnostic paths (SPU_LS_WATCH...) read ctx->gpr[0]
++# for their log line only; under promotion that value may be stale.
++#
++# A function whose stores and reloads would outweigh its plain statements (many
++# calls out, many exits) is left as it was: promote_registers returns None.
++_PROMOTE_PURE_CALLS = {"spu_ls_read128", "spu_ls_write128", "SPU_DIRECT", "SPU_RET",
++                       "SPU_RET_REG", "spu_halt"}
++_PROMOTE_EXIT = re.compile(r"SPU_DIRECT\(|SPU_RET(?:_REG)?\(|\breturn\b")
++_PROMOTE_EXIT_START = re.compile(
++    r"SPU_DIRECT\(|SPU_RET(?:_REG)?\(|spu_halt\(ctx\)|ctx->pc\s*=|ctx->status\s*=|"
++    r"ctx->stop_code\s*=|ctx->int_enable\s*=|g_spu_trampoline_fn\s*=|\breturn\b")
++_PROMOTE_GPR = re.compile(r"ctx->gpr\[(\d+)\]")
++_PROMOTE_WRITE = re.compile(
++    r"ctx->gpr\[(\d+)\](?:\.\w+\[[^\]]*\])?\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)")
++_PROMOTE_BARE_CTX = re.compile(r"(?<![\w>.])ctx\b(?!\s*->)")
++
++
++def _promote_ctx_callees(s):
++    """Names of the functions (or macros) a statement passes ctx itself to."""
++    names = set()
++    for m in _PROMOTE_BARE_CTX.finditer(s):
++        depth, i = 0, m.start() - 1
++        while i >= 0:
++            if s[i] == ")":
++                depth += 1
++            elif s[i] == "(":
++                if depth == 0:
++                    break
++                depth -= 1
++            i -= 1
++        j = i
++        while j > 0 and (s[j - 1].isalnum() or s[j - 1] == "_"):
++            j -= 1
++        names.add(s[j:i] if i > 0 else "")
++    return names
++_PROMOTE_COST = 3      # max (stores + reloads) per plain statement
++
++
++def promote_registers(body_lines, defer_float=False):
++    """The body with guest registers in locals, or None to keep it as it is.
++
++    defer_float: also group the float arithmetic (defer_float_checks)."""
++    kinds = []
++    for line in body_lines:
++        s = line.strip()
++        if s.endswith(":") and not s.startswith(("if", "{")):
++            kinds.append("label")
++            continue
++        calls = _promote_ctx_callees(s)
++        if (calls - _PROMOTE_PURE_CALLS) or "&ctx->gpr" in s:
++            kinds.append("call")
++        elif _PROMOTE_EXIT.search(s):
++            kinds.append("exit" if len(_PROMOTE_EXIT.findall(s)) == 1 else "call")
++        else:
++            kinds.append("plain")
++
++    promoted, written = set(), set()
++    for line, k in zip(body_lines, kinds):
++        if k in ("plain", "exit"):
++            promoted |= {int(n) for n in _PROMOTE_GPR.findall(line)}
++            written |= {int(n) for n in _PROMOTE_WRITE.findall(line)}
++    if not promoted:
++        return None
++    n_plain = sum(k == "plain" for k in kinds)
++    cost = (sum(k == "call" for k in kinds) * (len(written) + len(promoted))
++            + sum(k == "exit" for k in kinds) * len(written))
++    if cost > _PROMOTE_COST * max(n_plain, 1):
++        return None
++
++    regs, wregs = sorted(promoted), sorted(written)
++    flush = "".join(f"ctx->gpr[{n}] = r{n}; " for n in wregs)
++    reload = " ".join(f"r{n} = ctx->gpr[{n}];" for n in regs)
++    out = [(f"u128 {', '.join(f'r{n} = ctx->gpr[{n}]' for n in regs)};", "decl")]
++    for line, k in zip(body_lines, kinds):
++        if k == "label":
++            out.append((line, k))
++        elif k == "call":
++            out.append((f"{{ {flush}}}" if flush else "/* promoted: nothing written */;", k))
++            out.append((line, k))
++            out.append((reload, k))
++        else:
++            text = _PROMOTE_GPR.sub(lambda m: f"r{m.group(1)}", line)
++            if k == "exit" and flush:
++                m = _PROMOTE_EXIT_START.search(text)
++                text = text[:m.start()] + flush + text[m.start():]
++            out.append((text, k))
++    if defer_float:
++        return defer_float_checks(out)
++    return [t for t, _ in out]
++
++
++# ---------------------------------------------------------------------------
++# Deferred float checks (--defer-float-checks, or SPU_LIFT_DEFER_FLOAT=1)
++# ---------------------------------------------------------------------------
++# Each fa/fs/fm/fma/fms/fnms helper tests its result's range and branches to an
++# exact per-lane fix-up when a lane is out of it: about ten instructions around
++# one multiply. In a promoted body a run of plain statements (no local-store
++# write, no goto, no exit, no call) only changes locals, so it can be run fast
++# and, if a lane failed, run again exactly from the same registers:
++#
++#   { u128 _s3 = r3, ...;                       the registers the run writes
++#     spu_fd_ok _fok = SPU_FD_INIT(); const int _ff = SPU_FD_FAST();
++#     if (_ff) { ...spu_fm_d(&_fok, a, b)... }  no branch per instruction
++#     if (!_ff || !SPU_FD_ALL(_fok)) { r3 = _s3; ...; ...spu_fm(a, b)... } }
++#
++# The _d helpers (runtime/spu/spu_helpers.h) are the SPU_FLOAT_RZ forms with the
++# range test ANDed into _fok; SPU_FD_FAST() is false when the FPCR is not in that
++# mode and on hosts without them, so the exact copy runs. A run with fewer than
++# _DEFER_MIN float operations is left alone: it would not pay for its copy.
++_DEFER_OP = re.compile(r"\bspu_(fa|fs|fm|fma|fms|fnms)\(")
++_DEFER_WRITE = re.compile(r"^\s*r(\d+)\s*=(?!=)")
++_DEFER_MIN = 2
++
++
++def defer_float_checks(tagged):
++    out, run = [], []
++
++    def close():
++        if sum(len(_DEFER_OP.findall(t)) for t in run) < _DEFER_MIN:
++            out.extend(run)
++        else:
++            w = sorted({int(m.group(1)) for t in run for m in [_DEFER_WRITE.match(t)] if m})
++            save = " ".join(f"u128 _s{n} = r{n};" for n in w)
++            restore = " ".join(f"r{n} = _s{n};" for n in w)
++            out.append(f"{{ {save} spu_fd_ok _fok = SPU_FD_INIT(); const int _ff = SPU_FD_FAST();")
++            out.append("  if (_ff) {")
++            out.extend(_DEFER_OP.sub(lambda m: f"spu_{m.group(1)}_d(&_fok, ", t) for t in run)
++            out.append(f"  }} if (!_ff || !SPU_FD_ALL(_fok)) {{ {restore}")
++            out.extend(run)
++            out.append("} }")
++        run.clear()
++
++    for text, kind in tagged:
++        if kind == "plain" and "goto " not in text and "spu_ls_write128(" not in text:
++            run.append(text)
++            continue
++        close()
++        out.append(text)
++    close()
++    return out
++
++
+ # Mnemonics that do NOT write the rt register (so we skip the post-trace).
+ # Everything else writes rt = ops[0] (= insn.raw & 0x7F).
+ _NO_RT_WRITE = {
+@@ -550,6 +711,15 @@ class SPULifter:
+         # compute_link_returns(). Emitted as `return;` so they compose with the
+         # brsl->C-call nesting instead of branching to an unregistered PC.
+         self.link_return: set = set()
++        # Guest registers in function locals (promote_registers). Off unless
++        # asked for: --promote-regs, or SPU_LIFT_PROMOTE_REGS=1 in the
++        # environment, which reaches lifts driven by other tools too
++        # (lift_jobmods.py runs this script).
++        self.promote_regs = os.environ.get("SPU_LIFT_PROMOTE_REGS") == "1"
++        self.promoted_count = 0
++        # Float range checks once per run of statements (defer_float_checks);
++        # needs promote_regs. --defer-float-checks or SPU_LIFT_DEFER_FLOAT=1.
++        self.defer_float = os.environ.get("SPU_LIFT_DEFER_FLOAT") == "1"
+ 
+     # ------------------------------------------------------------------ #
+     def lift_function(self, insns: list[SPUInstruction],
+@@ -1158,7 +1328,13 @@ class SPULifter:
+         weak = "__attribute__((weak)) " if getattr(self, "weak_emit", False) else ""
+         for f in self.functions:
+             lines.append(f"void {weak}{f.name}(spu_context* ctx) {{")
+-            for b in f.body_lines:
++            body = f.body_lines
++            if self.promote_regs:
++                promoted = promote_registers(body, self.defer_float)
++                if promoted is not None:
++                    body = promoted
++                    self.promoted_count += 1
++            for b in body:
+                 lines.append(b if b.endswith(":") else f"    {b}")
+             lines.append("}")
+             lines.append("")
+@@ -1268,6 +1444,14 @@ def main() -> None:
+                         "address per load: lift once at --base, and offset every "
+                         "pc-derived address by ctx->reloc_delta at run time (register "
+                         "with spu_overlay_register_region_reloc).")
++    p.add_argument("--promote-regs", action="store_true",
++                   help="Keep guest registers in function locals, written back "
++                        "before every exit and call out (promote_registers). "
++                        "Also on with SPU_LIFT_PROMOTE_REGS=1.")
++    p.add_argument("--defer-float-checks", action="store_true",
++                   help="With --promote-regs: test float results once per run of "
++                        "statements and redo the run exactly when a lane failed "
++                        "(defer_float_checks). Also on with SPU_LIFT_DEFER_FLOAT=1.")
+     p.add_argument("--max-group-insns", type=int, default=4000,
+                    help="Cap on instructions per merged group (keeps clang fast).")
+     p.add_argument("--force-indirect", default="",
+@@ -1394,6 +1578,12 @@ def main() -> None:
+ 
+     lifter = SPULifter(trace=args.trace, prefix=args.symbol_prefix)
+     lifter.reloc = args.reloc
++    if args.promote_regs:
++        lifter.promote_regs = True
++    if args.defer_float_checks:
++        lifter.defer_float = True
++    if args.trace:
++        lifter.promote_regs = False   # every statement calls out: nothing to gain
+     lifter.bi_r0_jump = compute_bi_r0_jumps(insns, bounds)
+     if lifter.bi_r0_jump:
+         print(f"  {len(lifter.bi_r0_jump)} `bi $r0` computed-jump site(s) "
+@@ -1446,6 +1636,9 @@ def main() -> None:
+     print(f"Wrote {sp}")
+     print(f"  {len(lifter.functions)} function(s) lifted")
+     print(f"  {len(lifter.call_targets)} call target(s)")
++    if lifter.promote_regs:
++        print(f"  registers in locals: {lifter.promoted_count} of "
++              f"{len(lifter.functions)} functions")
+     if lifter.unsupported:
+         total = sum(lifter.unsupported.values())
+         print(f"  {total} unsupported instruction(s) across "
 diff --git a/tools/test_ppu_separate_storage.py b/tools/test_ppu_separate_storage.py
 new file mode 100644
 index 00000000..c083f0bb
@@ -82266,3 +82651,250 @@ index 00000000..c083f0bb
 +     '-o',str(binary)],check=True,timeout=60)
 +   subprocess.run([str(binary)],check=True,timeout=30)
 +if __name__=='__main__':main()
+diff --git a/tools/test_spu_lifter_promote.py b/tools/test_spu_lifter_promote.py
+new file mode 100644
+index 00000000..13ab5ac1
+--- /dev/null
++++ b/tools/test_spu_lifter_promote.py
+@@ -0,0 +1,241 @@
++#!/usr/bin/env python3
++"""Register promotion (spu_lifter.promote_registers) keeps the register file.
++
++Guest registers move into C locals: plain statements use them, every exit
++stores the written ones back first, and a statement that calls out with ctx
++runs on ctx between a store and a reload. The text tests pin that shape; the
++run test compiles one body both ways against the real helpers (a loop, a
++local-store write, a call that reads and changes registers, two exits) and
++compares the register file and local store they leave.
++
++Usage:
++    python3 tools/test_spu_lifter_promote.py
++"""
++
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++from pathlib import Path
++
++TOOLS = Path(__file__).resolve().parent
++ROOT = TOOLS.parent
++sys.path.insert(0, str(TOOLS))
++
++from spu_lifter import defer_float_checks, promote_registers
++
++BODY = [
++    "loc_00000100:",
++    "    ctx->gpr[3] = spu_a(ctx->gpr[3], ctx->gpr[4]);",
++    "    spu_ls_write128(ctx, ctx->gpr[5]._u32[0] + 0x10, ctx->gpr[3]);",
++    "    ctx->gpr[5] = spu_ai(ctx->gpr[5], 16);",
++    "    spu_wrch(ctx, 30, ctx->gpr[3]);",
++    "    ctx->gpr[6] = spu_ls_read128(ctx, ctx->gpr[5]._u32[0] + 0x0);",
++    "    ctx->gpr[7] = spu_ai(ctx->gpr[7], -1);",
++    "    if (ctx->gpr[7]._u32[0] != 0) goto loc_00000100;",
++    "    if (ctx->gpr[6]._u32[0] == 0) { SPU_DIRECT(ctx, 0x200, target); }",
++    "    { SPU_DIRECT(ctx, 0x300, target); }",
++]
++
++
++class PromoteText(unittest.TestCase):
++    def setUp(self):
++        self.out = promote_registers(BODY)
++        self.assertIsNotNone(self.out)
++        self.text = "\n".join(self.out)
++
++    def test_locals_are_loaded_once_before_the_first_label(self):
++        self.assertTrue(self.out[0].startswith("u128 r3 = ctx->gpr[3], r4 = ctx->gpr[4]"))
++        self.assertEqual(self.out[1], "loc_00000100:")
++
++    def test_plain_statements_use_the_locals(self):
++        self.assertIn("    r3 = spu_a(r3, r4);", self.out)
++        self.assertIn("    spu_ls_write128(ctx, r5._u32[0] + 0x10, r3);", self.out)
++        self.assertIn("    if (r7._u32[0] != 0) goto loc_00000100;", self.out)
++
++    def test_an_exit_stores_the_written_registers_inside_its_branch(self):
++        flush = "ctx->gpr[3] = r3; ctx->gpr[5] = r5; ctx->gpr[6] = r6; ctx->gpr[7] = r7; "
++        self.assertIn(f"    if (r6._u32[0] == 0) {{ {flush}SPU_DIRECT(ctx, 0x200, target); }}", self.out)
++        self.assertIn(f"    {{ {flush}SPU_DIRECT(ctx, 0x300, target); }}", self.out)
++        self.assertNotIn("ctx->gpr[4] = r4", self.text)      # read only: never stored
++
++    def test_a_call_out_runs_on_ctx_between_a_store_and_a_reload(self):
++        i = self.out.index("    spu_wrch(ctx, 30, ctx->gpr[3]);")
++        self.assertEqual(self.out[i - 1],
++                         "{ ctx->gpr[3] = r3; ctx->gpr[5] = r5; ctx->gpr[6] = r6; ctx->gpr[7] = r7; }")
++        self.assertEqual(self.out[i + 1], "r3 = ctx->gpr[3]; r4 = ctx->gpr[4]; r5 = ctx->gpr[5]; "
++                                          "r6 = ctx->gpr[6]; r7 = ctx->gpr[7];")
++
++    def test_ctx_fields_and_lifted_calls_are_calls(self):
++        body = ["    ctx->gpr[0] = spu_link(0x14); { int32_t _si = (int32_t)ctx->image_id; "
++                "ctx->host_depth++; x_spu_func_00001000(ctx); spu_drain_call(ctx, 0x14); }"] + BODY[1:2] * 8
++        out = promote_registers(body)
++        self.assertIn(body[0], out)                          # kept verbatim, on ctx
++
++    def test_two_exits_in_one_statement_run_on_ctx(self):
++        body = BODY[1:2] * 4 + ["    if (ctx->gpr[3]._u32[0]) { SPU_RET(ctx); } else { SPU_RET(ctx); }"]
++        out = promote_registers(body)
++        self.assertIn(body[-1], out)
++
++    def test_a_function_mostly_calls_is_left_alone(self):
++        body = ["    spu_wrch(ctx, 30, ctx->gpr[%d]);" % n for n in range(2, 12)] + [BODY[1]]
++        self.assertIsNone(promote_registers(body))
++
++    def test_a_function_with_no_register_is_left_alone(self):
++        self.assertIsNone(promote_registers(["    /* nop */;", "    { SPU_DIRECT(ctx, 0x300, target); }"]))
++
++
++C_DRIVER = r"""
++#include "spu_helpers.h"
++#include "spu_ls_watch_fixture.h"
++#include <stdio.h>
++#include <string.h>
++SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*);
++volatile int g_spu_direct = 0;
++uint8_t g_spu_stack_reset_hint[1024];
++static unsigned g_seen;
++void spu_wrch(spu_context* ctx, uint32_t ch, u128 v) {
++    g_seen = g_seen * 31u + v._u32[0] + ctx->gpr[5]._u32[0] + ch;   /* sees the stored registers */
++    ctx->gpr[4]._u32[0] += 3;                                        /* and changes one */
++}
++static void target(spu_context* ctx) { (void)ctx; }
++static void lifted(spu_context* ctx) {
++%(body)s
++}
++static spu_context g_ctx;
++int main(void) {
++    spu_context* ctx = &g_ctx;
++    ctx->ls = ctx->ls_store;
++    for (int i = 0; i < 128; i++) for (int k = 0; k < 4; k++) ctx->gpr[i]._u32[k] = i * 0x01010101u + k;
++    ctx->gpr[5]._u32[0] = 0x1000; ctx->gpr[7]._u32[0] = 9;
++    lifted(ctx);
++    unsigned h = g_seen;
++    for (int i = 0; i < 128; i++) for (int k = 0; k < 4; k++) h = h * 31u + ctx->gpr[i]._u32[k];
++    for (int i = 0x1000; i < 0x1200; i++) h = h * 31u + ctx->ls[i];
++    printf("pc=%%X hash=%%08X\n", ctx->pc, h);
++    return 0;
++}
++"""
++
++
++@unittest.skipUnless(shutil.which("cc"), "no C compiler")
++class PromoteRuns(unittest.TestCase):
++    def run_body(self, lines, tag):
++        with tempfile.TemporaryDirectory() as tmp:
++            src = Path(tmp) / f"{tag}.c"
++            src.write_text(C_DRIVER % {"body": "\n".join(
++                b if b.endswith(":") else f"    {b}" for b in lines)})
++            exe = Path(tmp) / tag
++            r = subprocess.run(["cc", "-std=gnu17", "-O2", "-I", str(ROOT / "include"),
++                                "-I", str(ROOT / "runtime/spu"), "-I", str(ROOT / "tests"),
++                                str(src), "-lm", "-o", str(exe)],
++                               capture_output=True, text=True, check=False)
++            self.assertEqual(r.returncode, 0, r.stderr)
++            r = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
++            self.assertEqual(r.returncode, 0, r.stderr)
++            return r.stdout
++
++    def test_promoted_body_leaves_the_same_state(self):
++        plain = self.run_body(BODY, "plain")
++        promoted = self.run_body(promote_registers(BODY), "promoted")
++        self.assertIn("pc=", plain)
++        self.assertEqual(plain, promoted)
++
++
++FLOAT_BODY = [
++    "    ctx->gpr[10] = spu_fm(ctx->gpr[2], ctx->gpr[3]);",
++    "    ctx->gpr[11] = spu_fa(ctx->gpr[10], ctx->gpr[4]);",
++    "    ctx->gpr[12] = spu_fma(ctx->gpr[2], ctx->gpr[11], ctx->gpr[5]);",
++    "    ctx->gpr[2] = spu_fnms(ctx->gpr[12], ctx->gpr[3], ctx->gpr[4]);",
++    "    ctx->gpr[13] = spu_fs(ctx->gpr[2], ctx->gpr[5]);",
++    "    spu_ls_write128(ctx, 0x2000, ctx->gpr[13]);",
++    "    ctx->gpr[14] = spu_fms(ctx->gpr[13], ctx->gpr[13], ctx->gpr[11]);",
++    "    ctx->gpr[3] = spu_frest(ctx->gpr[14]);",
++    "    ctx->gpr[15] = spu_fm(ctx->gpr[3], ctx->gpr[14]);",
++    "    { SPU_DIRECT(ctx, 0x300, target); }",
++]
++
++FLOAT_DRIVER = r"""
++#include "spu_helpers.h"
++#include "spu_ls_watch_fixture.h"
++#include <stdio.h>
++#include <string.h>
++SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*);
++volatile int g_spu_direct = 0;
++uint8_t g_spu_stack_reset_hint[1024];
++static void target(spu_context* ctx) { (void)ctx; }
++static void plain(spu_context* ctx) {
++%(plain)s
++}
++static void fast(spu_context* ctx) {
++%(fast)s
++}
++static uint64_t s_rng = 0x9E3779B97F4A7C15ull;
++static uint32_t rnd32(void) { s_rng ^= s_rng << 13; s_rng ^= s_rng >> 7; s_rng ^= s_rng << 17; return (uint32_t)(s_rng >> 16); }
++static uint32_t rnd_float(int edge) {
++    uint32_t sign = (rnd32() & 1u) << 31, man = rnd32() & 0x7FFFFFu;
++    if (!edge) return sign | ((120u + rnd32() %% 16) << 23) | man;          /* ordinary */
++    switch (rnd32() %% 6) {
++    case 0: return sign;                                                  /* +-0 */
++    case 1: return sign | man;                                            /* denormal */
++    case 2: return sign | (255u << 23) | man;                             /* extended range */
++    case 3: return sign | ((200u + rnd32() %% 55) << 23) | man;           /* product overflows */
++    case 4: return sign | ((1u + rnd32() %% 30) << 23) | man;             /* underflows */
++    default: return sign | ((120u + rnd32() %% 16) << 23) | man;
++    }
++}
++static spu_context g_a, g_b;
++int main(void) {
++#if defined(__aarch64__)
++    __asm__ volatile("msr fpcr, %%0" :: "r"((uint64_t)0x01C00000ull));   /* SPU_FLOAT_RZ's mode */
++#endif
++    g_a.ls = g_a.ls_store; g_b.ls = g_b.ls_store;
++    long bad = 0, n = 0;
++    for (int it = 0; it < 200000; it++) {
++        const int edge = (it %% 4) == 0;      /* a quarter of the runs carry edge values */
++        for (int r = 2; r < 6; r++) for (int k = 0; k < 4; k++)
++            g_a.gpr[r]._u32[k] = g_b.gpr[r]._u32[k] = rnd_float(edge && (rnd32() & 7) == 0);
++        plain(&g_a); fast(&g_b); n++;
++        if (memcmp(g_a.gpr, g_b.gpr, sizeof g_a.gpr) || memcmp(g_a.ls + 0x2000, g_b.ls + 0x2000, 16)) bad++;
++    }
++    printf("runs=%%ld mismatches=%%ld\n", n, bad);
++    return 0;
++}
++"""
++
++
++@unittest.skipUnless(shutil.which("cc"), "no C compiler")
++class DeferFloatRuns(unittest.TestCase):
++    def test_runs_are_grouped_and_split_at_local_store_writes(self):
++        out = "\n".join(promote_registers(FLOAT_BODY, defer_float=True))
++        self.assertEqual(out.count("spu_fd_ok _fok"), 2)
++        self.assertIn("r10 = spu_fm_d(&_fok, r2, r3);", out)
++        self.assertIn("r10 = spu_fm(r2, r3);", out)         # the exact copy
++        self.assertIn("spu_ls_write128(ctx, 0x2000, r13);", out)
++        first = out.index("spu_fd_ok _fok"); write = out.index("spu_ls_write128")
++        self.assertLess(out.index("r2 = _s2;"), write)       # the first run restores before the write
++
++    def test_a_run_with_one_float_operation_is_left_alone(self):
++        tagged = [("    r10 = spu_fm(r2, r3);", "plain"), ("    r11 = spu_a(r10, r4);", "plain")]
++        self.assertEqual(defer_float_checks(tagged), [t for t, _ in tagged])
++
++    def test_deferred_runs_match_the_exact_helpers_on_edge_values(self):
++        fast = promote_registers(FLOAT_BODY, defer_float=True)
++        indent = lambda ls: "\n".join(b if b.endswith(":") else f"    {b}" for b in ls)
++        with tempfile.TemporaryDirectory() as tmp:
++            src = Path(tmp) / "fd.c"
++            src.write_text(FLOAT_DRIVER % {"plain": indent(FLOAT_BODY), "fast": indent(fast)})
++            exe = Path(tmp) / "fd"
++            r = subprocess.run(["cc", "-std=gnu17", "-O2", "-I", str(ROOT / "include"),
++                                "-I", str(ROOT / "runtime/spu"), "-I", str(ROOT / "tests"),
++                                str(src), "-lm", "-o", str(exe)],
++                               capture_output=True, text=True, check=False)
++            self.assertEqual(r.returncode, 0, r.stderr)
++            r = subprocess.run([str(exe)], capture_output=True, text=True, check=False)
++            self.assertEqual(r.returncode, 0, r.stderr)
++            self.assertIn("runs=200000 mismatches=0", r.stdout)
++
++
++if __name__ == "__main__":
++    unittest.main()

@@ -32,6 +32,18 @@ kit="$PS3RECOMP_DIR/tools"
 [ -f "$kit/lift_jobmods.py" ] || { echo "no $kit/lift_jobmods.py" >&2; exit 1; }
 [ -f "$HS_EBOOT" ] || { echo "no $HS_EBOOT: decrypt the EBOOT first (tools/rebuild.sh decrypt)" >&2; exit 1; }
 
+# Guest registers in C locals inside each lifted function (spu_lifter.py
+# promote_registers), stored back before every exit and call out, and the float
+# results' range checks made once per run of statements, the run redone with
+# the exact helpers when a lane fails (defer_float_checks). The chapter 1 cloth
+# solver loop (jobmod_56273c8e9287 0x4268, a quarter of the job workers' time
+# on the tablet), benchmarked alone on its own data with the same results:
+# 73 ns a constraint, 53 with the registers in locals (and the NEON fcgt/frest),
+# 34 with the checks deferred. HS_SPU_PROMOTE_REGS=0 / HS_SPU_DEFER_FLOAT=0
+# lift without them.
+export SPU_LIFT_PROMOTE_REGS="${HS_SPU_PROMOTE_REGS:-1}"
+export SPU_LIFT_DEFER_FLOAT="${HS_SPU_DEFER_FLOAT:-1}"
+
 extra=""
 if [ "${HS_JOBMOD_POINTER_ENTRIES:-1}" != 0 ]; then
     extra=$("$PY" -I - "$HS_EBOOT" <<'PYEOF'
