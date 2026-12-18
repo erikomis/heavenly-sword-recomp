@@ -15,6 +15,11 @@
 #                    (screenrecord, at most 180) into <label>.mp4. Judge visual
 #                    bugs from that, frame by frame, not from the stills: a
 #                    blink lasts a frame or two (/Users/Shared/r1sweep/tools/flicker_scan.py).
+#   PROBE_TOP="<s> <s> ..."  per-thread CPU (top -H) at these seconds -> <label>.top
+#   PROBE_PERF=<at>:<dur>    a simpleperf CPU profile from <at> s for <dur> s,
+#                    reported on the Mac against the unstripped libraries
+#                    -> <label>.perf.txt (by thread, then by symbol)
+#   PROBE_PERF_G=1   record call stacks too (frame pointers), for who calls what
 export PATH=/opt/homebrew/bin:$PATH
 here=${0:A:h}; source "$here/../env.sh"; source "$here/device.sh"
 PKG=io.github.heavenlyswordrecomp
@@ -50,6 +55,9 @@ lc=$!
 restore() {
     kill $lc 2>/dev/null
     adb shell am force-stop $PKG
+    # The launcher in front again: other ports' scripts refuse to start over
+    # a foreign app.
+    adb shell input keyevent KEYCODE_HOME
     on_dev "if [ -f files/env.txt.probe-saved ]; then mv files/env.txt.probe-saved files/env.txt; else rm -f files/env.txt; fi"
 }
 trap 'restore; hs_device_unlock' EXIT; trap 'restore; hs_device_unlock; exit 130' INT TERM
@@ -63,6 +71,17 @@ if [ -n "${PROBE_VIDEO:-}" ]; then
       adb pull /sdcard/hs_probe.mp4 "$out/$label.mp4" >/dev/null 2>&1; adb shell rm -f /sdcard/hs_probe.mp4 ) &
     vid=$!
 fi
+if [ -n "${PROBE_PERF:-}" ]; then
+    p_at=${PROBE_PERF%%:*}; p_dur=${PROBE_PERF#*:}
+    ( sleep $p_at
+      adb shell simpleperf record --app $PKG -e cpu-clock -f 1000 --duration $p_dur ${PROBE_PERF_G:+--call-graph fp} \
+          -o /data/local/tmp/hs_perf.data > "$out/$label.perf.rec" 2>&1
+      adb pull /data/local/tmp/hs_perf.data "$out/$label.perf.data" >/dev/null 2>&1
+      adb shell rm -f /data/local/tmp/hs_perf.data ) &
+    perfjob=$!
+fi
+top_at=(${=PROBE_TOP:-})
+: > "$out/$label.top"
 t=0
 while (( t < secs )); do
     step=$(( snap > 0 && snap < secs - t ? snap : secs - t ))
@@ -71,10 +90,35 @@ while (( t < secs )); do
         adb exec-out screencap -p > "$out/${label}_t${t}.png" 2>/dev/null
     fi
     pid=$(adb shell pidof $PKG | tr -d '\r')
-    if [ -z "$pid" ]; then echo "probe: the game is not running at ${t}s"; break; fi
+    if [ -z "$pid" ]; then
+        echo "probe: the game is not running at ${t}s"
+        # simpleperf --app would wait for it forever, holding the tablet.
+        for j in ${perfjob:-} ${vid:-}; do pkill -P $j 2>/dev/null; kill $j 2>/dev/null; done
+        adb shell pkill -f "simpleperf record" 2>/dev/null
+        break
+    fi
+    for ta in $top_at; do
+        if (( ta > t - step && ta <= t )); then
+            { echo "== ${t}s"; adb shell top -H -b -n 1 -m 25 -p $pid 2>/dev/null; } >> "$out/$label.top"
+        fi
+    done
     top=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E "mResumedActivity|topResumedActivity" | tr -d '\r')
     case $top in *$PKG*|"") ;; *) echo "probe: at ${t}s another app is in front: $top";; esac
 done
+if [ -n "${perfjob:-}" ]; then
+    wait $perfjob 2>/dev/null
+    if [ -s "$out/$label.perf.data" ]; then
+        sp=$(print -l ${ANDROID_HOME:-/nonexistent}/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N) \
+                     ${HS_ANDROID_DEPS:-/nonexistent}/sdk/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N) \
+                     /Users/Shared/r1android/toolchains/sdk/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N) | tail -1)
+        if [ -n "$sp" ]; then
+            { "$sp" report -i "$out/$label.perf.data" --symdir "$HS_ROOT/build/android-arm64" --sort comm 2>/dev/null | head -40
+              echo; "$sp" report -i "$out/$label.perf.data" --symdir "$HS_ROOT/build/android-arm64" --sort comm,symbol 2>/dev/null | head -80
+            } > "$out/$label.perf.txt"
+            echo "probe: profile $out/$label.perf.txt"
+        fi
+    fi
+fi
 [ -n "${vid:-}" ] && { wait $vid 2>/dev/null; [ -s "$out/$label.mp4" ] && echo "probe: video $out/$label.mp4"; }
 on_dev "cat files/log/boot-last.log" > "$out/$label.log" 2>/dev/null
 echo "probe: log $out/$label.log ($(wc -l < "$out/$label.log" | tr -d ' ') lines), $(ls "$out"/${label}_t*.png 2>/dev/null | wc -l | tr -d ' ') screenshots"
