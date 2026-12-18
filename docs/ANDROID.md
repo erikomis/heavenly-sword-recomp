@@ -78,6 +78,15 @@ From the ports above and from other Android recomps (research 2026-12-17):
    (R2 measured core pinning as worse: 8.5 vs 12.5 fps); spin-waits replaced
    by sleeping waits; per-call-site wait accounting to see what the main
    thread waits on.
+8. **PGO** (`tools/android/pgo.sh generate`, play through the fight with the
+   instrumented APK, `pgo.sh pull`, `pgo.sh use`): +20% on the fight. The
+   profile is made from a run of the owner's own game and stays in
+   `cache/pgo`, like every other generated file.
+9. **SPU registers in host registers.** The job phase is now the frame's
+   bottleneck, and the lifted SPU code loads and stores `ctx->gpr` around
+   every instruction. A lifter that keeps a function's live SPU registers in
+   locals, written back at calls, channel operations and exits, would help
+   every port's jobs, not only this one's.
 
 ## State
 
@@ -91,6 +100,51 @@ From the ports above and from other Android recomps (research 2026-12-17):
   swapchain 3504x2190 mailbox, the present thread on, and the autosave
   notice drawn correctly at about 60 presents a second. PSS 420 MB,
   graphics 127 MB.
+- 2026-12-17: the game-data install check passes (cellGame free space,
+  ff2c929): logos 60, intro Bink 30, prologue cutscenes 30, the prologue
+  load about 7, **the chapter 1 fight about 11-12 fps** (pace log, 430-550 s
+  of a New Game through `tools/ch1_pad_script.py`). PSS 930 MB.
+  A 20 s simpleperf of the fight:
+  - main PPU thread about 76% busy, a third of it spinning on SPU job
+    completion (func_00CAE0E8/13C: the minimum of six u16 counters against
+    a target); a quarter of it on the two 2.0 GHz cores, 5% on the X4;
+  - the 5 SPURS job threads 30-46% each: physics solver jobs
+    (jobmod_56273c8e9287 alone 7.7% of all samples);
+  - FMOD's lifted SPU mixer three quarters of a core;
+  - the RSX FIFO thread about half a core, mostly on the X4;
+  - the global SPU lock-line mutex (trylock, its CAS, clock_gettime) about
+    6% of all CPU; dynamic TLS (tlsdesc_resolver_dynamic) 2.8% of the main
+    thread, because libmain.so is dlopen'd.
+- A draw read past the end of a vertex-cache entry (non-indexed, more
+  source references than stored vertices): harmless on macOS, a crash on
+  Android where Scudo has guard pages. Now dropped and logged.
+- 2026-12-18, the chapter 1 fight, 430-500 s, flips per second:
+
+  | build | fps |
+  |---|---|
+  | -O3, no thread placement (ch1g) | 12.5 |
+  | -O3, thread placement (ch1h) | 12.0 |
+  | PGO (`tools/android/pgo.sh`), placement (ch1l) | 14.8 |
+  | PGO, the X4 for the main thread alone (ch1k) | 15.1 |
+
+  PGO is worth about a fifth. Thread placement is neutral, and so is giving
+  the main thread the X4 to itself (it then ran there 100% of the time):
+  the frame is serial, about 30 ms of main-thread work and then about
+  30 ms of waiting while the five SPURS threads run the frame's jobs. The
+  jobs split evenly over the five (jobmod_56273c8e9287's func_4268, a
+  solver loop, is a quarter of their time), so the job phase is the lifted
+  SPU code's speed: every SPU register lives in `ctx->gpr` in memory, and
+  the lifter keeps none of them in host registers.
+  One PGO run of four (ch1i) corrupted guest state at 390 s (null-page
+  stores from func_0078DD30, then an indirect call to 0x00D00014) and
+  crashed; the other three, and every -O3 run since the vertex-cache fix,
+  did not. Until that is understood PGO stays opt-in.
+- A probe that starts with the display asleep measures nothing: the
+  activity gets no surface, the renderer never opens its window, and the
+  game only times out in `GcKernel::Present()` every 4 s (ch1e/ch1f, a
+  black run that looked like a 0.2 fps regression). `probe.sh` now keeps
+  the screen on for the run and warns when the renderer's window is
+  missing at 30 s.
 
 ## Sharing the tablet
 

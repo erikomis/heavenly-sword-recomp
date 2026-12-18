@@ -41,6 +41,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <dirent.h>
+#include <sched.h>
+
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -330,11 +333,19 @@ static void perf_atexit()
     s_sess = nullptr;
 }
 
+#ifdef HS_PGO_GENERATE
+extern "C" void __llvm_profile_set_filename(const char*);   /* compiler-rt's profile runtime */
+extern "C" int __llvm_profile_write_file(void);
+#endif
+
 static int lifecycle_watch(void*, SDL_Event* ev)
 {
     switch (ev ? ev->type : 0) {
     case SDL_APP_WILLENTERBACKGROUND:
     case SDL_APP_TERMINATING:
+#ifdef HS_PGO_GENERATE
+        __llvm_profile_write_file();
+#endif
         set_turbo(0);
         adpf_reset_clock();
         break;
@@ -347,6 +358,139 @@ static int lifecycle_watch(void*, SDL_Event* ev)
     }
     return 1;
 }
+
+/* ---------------------------------------------------------------------------
+ * Which cores the busy threads run on
+ *
+ * A profile of the chapter 1 fight (simpleperf, 20 s, 2026-12-17) showed:
+ *  - the guest's main thread, the frame's critical path, spent a quarter of
+ *    its time on the two 2.0 GHz cores and 5% on the 3.2 GHz one;
+ *  - FMOD's lifted SPU mixer used three quarters of a core, spread over the
+ *    fast cores.
+ * The mixer only has to keep up with the audio: it goes to the slowest
+ * cluster. (Pinning every thread to its own core measured worse in the
+ * Resistance 2 port.) The clusters come from cpufreq, not a fixed list.
+ *
+ * Measured on the chapter 1 fight (430-500 s), this placement is neutral:
+ * 12.5 fps without it, 12.0 with it (ch1g/ch1h). Keeping the 3.2 GHz core
+ * for the main thread alone was neutral too (PGO build: 15.1 fps with it,
+ * 14.8 without, ch1k/ch1l), though the main thread then ran there 100% of
+ * the time: the frame waits on the SPU job phase, which runs on the other
+ * cores. What it still buys is the mixer off the cores the game needs.
+ * HS_THREAD_PLACE=0 turns it off.
+ * -----------------------------------------------------------------------*/
+static cpu_set_t s_fast_cpus, s_slow_cpus;
+static std::atomic<int> s_main_tid{0};
+static std::atomic<int> s_rsx_tid{0};
+
+extern "C" void hs_android_main_thread(void)
+{
+    s_main_tid = (int)syscall(SYS_gettid);
+    prctl(PR_SET_NAME, "ppu main", 0, 0, 0);
+}
+
+extern "C" void hs_android_rsx_thread(void)
+{
+    s_rsx_tid = (int)syscall(SYS_gettid);
+    prctl(PR_SET_NAME, "rsx fifo", 0, 0, 0);
+}
+
+static bool place_init(void)
+{
+    if (env_off("HS_THREAD_PLACE")) return false;
+    long freq[CPU_SETSIZE];
+    int n = 0;
+    long lo = 0, hi = 0;
+    for (; n < 64; n++) {
+        char path[96];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", n);
+        FILE* f = fopen(path, "r");
+        if (!f) break;
+        if (fscanf(f, "%ld", &freq[n]) != 1) freq[n] = 0;
+        fclose(f);
+        if (!lo || freq[n] < lo) lo = freq[n];
+        if (freq[n] > hi) hi = freq[n];
+    }
+    if (n < 2 || lo == hi) return false;   /* one cluster: nothing to choose */
+    CPU_ZERO(&s_fast_cpus);
+    CPU_ZERO(&s_slow_cpus);
+    for (int i = 0; i < n; i++) CPU_SET(i, freq[i] == lo ? &s_slow_cpus : &s_fast_cpus);
+    printf("[android] thread placement: %d slow core(s) at %ld MHz for audio, %d faster for the game\n",
+           CPU_COUNT(&s_slow_cpus), lo / 1000, CPU_COUNT(&s_fast_cpus));
+    return true;
+}
+
+static void* place_loop(void*)
+{
+    prctl(PR_SET_NAME, "hs placer", 0, 0, 0);
+    enum { MAXT = 512 };
+    static int done[MAXT];
+    int ndone = 0;
+    for (;;) {
+        sleep(2);
+        DIR* d = opendir("/proc/self/task");
+        if (!d) continue;
+        while (dirent* e = readdir(d)) {
+            const int tid = atoi(e->d_name);
+            if (tid <= 0) continue;
+            bool seen = false;
+            for (int i = 0; i < ndone && !seen; i++) seen = done[i] == tid;
+            if (seen) continue;
+            char path[64], comm[32] = "";
+            snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+            if (FILE* f = fopen(path, "r")) {
+                if (!fgets(comm, sizeof comm, f)) comm[0] = 0;
+                fclose(f);
+            }
+            comm[strcspn(comm, "\n")] = 0;
+            const cpu_set_t* set = nullptr;
+            const char* why = nullptr;
+            if (!strncmp(comm, "spu FMOD", 8)) { set = &s_slow_cpus; why = "audio mixer"; }
+            else if (tid == s_main_tid || tid == s_rsx_tid || !strncmp(comm, "spurs pm", 8)) {
+                set = &s_fast_cpus; why = "frame path";
+            }
+            if (!set) continue;   /* named later, perhaps: looked at again next pass */
+            if (ndone < MAXT) done[ndone++] = tid;
+            if (sched_setaffinity(tid, sizeof *set, set) == 0)
+                printf("[android] thread placement: %d '%s' (%s) -> %s cores\n", tid, comm, why,
+                       set == &s_slow_cpus ? "slow" : "fast");
+        }
+        closedir(d);
+    }
+    return nullptr;
+}
+
+static void place_start(void)
+{
+    if (!place_init()) return;
+    pthread_t t;
+    if (pthread_create(&t, nullptr, place_loop, nullptr) == 0) pthread_detach(t);
+}
+
+#ifdef HS_PGO_GENERATE
+/* The instrumented build (HS_PGO=generate): the counters go to
+ * files/pgo/hs-<pid>.profraw. Android ends an app without running atexit, so
+ * they are written every 30 s and when the app goes to the background;
+ * tools/android/pgo.sh pulls them. */
+static void* pgo_loop(void*)
+{
+    prctl(PR_SET_NAME, "hs pgo", 0, 0, 0);
+    for (;;) {
+        sleep(30);
+        __llvm_profile_write_file();
+    }
+    return nullptr;
+}
+static void pgo_start(const std::string& root)
+{
+    mkdir((root + "/pgo").c_str(), 0755);
+    static std::string pattern = root + "/pgo/hs-%p.profraw";
+    __llvm_profile_set_filename(pattern.c_str());
+    pthread_t t;
+    if (pthread_create(&t, nullptr, pgo_loop, nullptr) == 0) pthread_detach(t);
+    printf("[android] PGO: instrumented build, counters to %s\n", pattern.c_str());
+}
+#endif
 
 static void set_default(const char* name, const std::string& value)
 {
@@ -439,6 +583,10 @@ void hs_android_setup(int* argc, char*** argv)
      * job waits sleep for short spans many times a frame. */
     prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
     set_turbo(1);
+    place_start();
+#ifdef HS_PGO_GENERATE
+    pgo_start(r);
+#endif
     std::atexit(perf_atexit);
     SDL_AddEventWatch(lifecycle_watch, nullptr);
 

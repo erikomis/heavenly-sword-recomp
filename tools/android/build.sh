@@ -17,6 +17,9 @@
 #   BUILD_JOBS=n     parallel compiles (default 2)
 #   BUILD_KEEP_GOING=1  do not stop at the first failed file (ninja -k 0)
 #   BUILD_ALLOW_FULL=1  allow compiling every lifted chunk (a first build does)
+#   HS_PGO=generate|use, HS_PGO_PROFILE=<.profdata>  profile-guided builds, set
+#                    at configure time (tools/android/pgo.sh drives them, each
+#                    in its own HS_ANDROID_BUILD directory)
 #
 # Exit codes: 0 built, 1 failed, 2 refused (nothing started), 99 memory guard.
 export PATH=/opt/homebrew/bin:$PATH
@@ -86,6 +89,7 @@ if [ ! -f "$ABUILD/build.ninja" ] || [ "$1" = "--configure" ]; then
         -DPS3RECOMP_DIR="$PS3RECOMP_DIR" -DRECOMP_DIR="$HS_RECOMP" -DSPU_DIR="$SPU_DIR" \
         -DHS_SDL2_SOURCE="$SDL2" -DHS_GLSLANG_SOURCE="$GLSLANG" \
         -DPython3_EXECUTABLE="$PY" \
+        -DHS_PGO="${HS_PGO:-}" -DHS_PGO_PROFILE="${HS_PGO_PROFILE:-}" \
         > "$HS_ROOT/cache/android-configure.log" 2>&1 \
         || { tail -30 "$HS_ROOT/cache/android-configure.log"; exit 1; }
     grep -E "SDL2:|Vulkan:|Shaders:|Lifted|WWS|HLE NID|fiber|Fiber" "$HS_ROOT/cache/android-configure.log"

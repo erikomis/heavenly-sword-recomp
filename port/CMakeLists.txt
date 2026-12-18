@@ -357,6 +357,33 @@ if(ANDROID)
     target_compile_options(${PROJECT_NAME} PRIVATE ${HS_ANDROID_CPU})
     target_compile_options(ps3recomp_runtime PRIVATE ${HS_ANDROID_CPU})
     set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-g0")
+
+    # Profile-guided optimization (tools/android/pgo.sh). The lifted code is
+    # thousands of small functions with no hot spot of its own, so the
+    # compiler's own guesses about which branch is taken and what to inline
+    # are what profile data improves. HS_PGO=generate builds an instrumented
+    # game that writes its counters to the app's files/pgo/; HS_PGO=use builds
+    # with the merged profile HS_PGO_PROFILE (a .profdata). Both cover the
+    # game and the runtime. A profile from another lift or toolkit is used
+    # where it still matches and ignored where it does not.
+    set(HS_PGO "" CACHE STRING "Android PGO: '', generate or use")
+    set(HS_PGO_PROFILE "" CACHE FILEPATH "Merged .profdata for HS_PGO=use")
+    if(HS_PGO STREQUAL "generate")
+        foreach(t ${PROJECT_NAME} ps3recomp_runtime)
+            target_compile_options(${t} PRIVATE -fprofile-generate)
+        endforeach()
+        target_compile_definitions(${PROJECT_NAME} PRIVATE HS_PGO_GENERATE=1)
+        target_link_options(${PROJECT_NAME} PRIVATE -fprofile-generate)
+    elseif(HS_PGO STREQUAL "use")
+        if(NOT EXISTS "${HS_PGO_PROFILE}")
+            message(FATAL_ERROR "HS_PGO=use needs HS_PGO_PROFILE=<file.profdata> (${HS_PGO_PROFILE})")
+        endif()
+        foreach(t ${PROJECT_NAME} ps3recomp_runtime)
+            target_compile_options(${t} PRIVATE "-fprofile-use=${HS_PGO_PROFILE}"
+                -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-profile-instr-missing)
+        endforeach()
+        message(STATUS "PGO:             using ${HS_PGO_PROFILE}")
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

@@ -253,6 +253,8 @@ static void pace_note(unsigned long long t0, unsigned long long t1)
 
 #ifdef __ANDROID__
 extern "C" void hs_android_frame(int64_t target_ns, int64_t actual_ns);   /* hs_android.cpp */
+extern "C" void hs_android_main_thread(void);                              /* hs_android.cpp */
+extern "C" void hs_android_rsx_thread(void);                               /* hs_android.cpp */
 #endif
 
 static void present_guest_frame(void)
@@ -314,6 +316,9 @@ static void frame_clock_wait(int us)
 
 static DWORD WINAPI frame_clock(LPVOID)
 {
+#ifdef __ANDROID__
+    hs_android_rsx_thread();   /* names the RSX FIFO's thread for profiles and placement */
+#endif
     const char* title = getenv("PS3_TITLE");
     if (!title || !*title) title = "ps3recomp";
 
@@ -830,7 +835,9 @@ int main(int argc, char** argv)
         pthread_t th;
         auto body = [](void* a) -> void* {
             boot_args* b = (boot_args*)a;
-            /* The guest's main thread: the frame's critical path (ADPF). */
+            /* The guest's main thread: the frame's critical path (ADPF, and
+             * kept on the faster cores: hs_android.cpp). */
+            hs_android_main_thread();
             ps3_host_worker_qos();
             b->rc = ppu_run(b->entry, b->stack_top);
             return nullptr;
