@@ -15,10 +15,11 @@ PKG=io.github.heavenlyswordrecomp
 FLASH=${PS3_DEV_FLASH:-$HOME/Library/Application Support/rpcs3/dev_flash}
 SAVES=${HS_SAVES:-$HS_ROOT/rpcs3/dev_hdd0/home/00000001/savedata}
 DISC=${PS3_VFS_DISC:-$HS_MOUNT}
-parts=(${@:-disc elf input saves flash})
+if (( $# )); then parts=("$@"); else parts=(disc elf input saves flash); fi
 
 die() { print -u2 "push: $*"; exit 1; }
 hs_device_lock "copy ${parts[*]}" || exit 2
+trap hs_device_unlock EXIT; trap 'hs_device_unlock; exit 130' INT TERM
 adb shell run-as $PKG true 2>/dev/null || die "$PKG is not installed as a debug APK (tools/android/package_apk.sh --install)"
 
 on_dev() { adb shell run-as $PKG sh -c "'$1'"; }

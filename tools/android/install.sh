@@ -10,6 +10,7 @@ here=${0:A:h}; source "$here/../env.sh"; source "$here/device.sh"
 APK=${HS_APK:-$HS_ROOT/build/android-arm64/heavenlysword.apk}
 [ -f "$APK" ] || { print -u2 "install: no $APK (tools/android/package_apk.sh)"; exit 1; }
 hs_device_lock "install + copy" || exit 2
+trap hs_device_unlock EXIT; trap 'hs_device_unlock; exit 130' INT TERM
 echo "install: $APK -> $HS_ANDROID_SERIAL"
 out=$(adb install -r -g "$APK" 2>&1); rc=$?
 print -r -- "$out" | tail -2

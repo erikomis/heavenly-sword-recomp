@@ -11,6 +11,10 @@
 # <label>.meta.txt (APK and libmain.so hashes, the device).
 #
 #   PROBE_SNAP=<n>   screenshot interval in seconds (default 30; 0 = only at the end)
+#   PROBE_VIDEO=<at>:<dur>  also record the screen from <at> s for <dur> s
+#                    (screenrecord, at most 180) into <label>.mp4. Judge visual
+#                    bugs from that, frame by frame, not from the stills: a
+#                    blink lasts a frame or two (/Users/Shared/r1sweep/tools/flicker_scan.py).
 export PATH=/opt/homebrew/bin:$PATH
 here=${0:A:h}; source "$here/../env.sh"; source "$here/device.sh"
 PKG=io.github.heavenlyswordrecomp
@@ -19,6 +23,7 @@ out=$HS_ROOT/cache/android-probe; mkdir -p "$out"
 snap=${PROBE_SNAP:-30}
 
 hs_device_lock "probe $label ${secs}s" || exit 2
+trap hs_device_unlock EXIT; trap 'hs_device_unlock; exit 130' INT TERM
 adb shell run-as $PKG true 2>/dev/null || { print -u2 "probe: $PKG is not installed (tools/android/install.sh)"; exit 1; }
 
 {
@@ -47,11 +52,17 @@ restore() {
     adb shell am force-stop $PKG
     on_dev "if [ -f files/env.txt.probe-saved ]; then mv files/env.txt.probe-saved files/env.txt; else rm -f files/env.txt; fi"
 }
-trap 'restore; rm -rf "$HS_DEVICE_LOCK"' EXIT INT TERM
+trap 'restore; hs_device_unlock' EXIT; trap 'restore; hs_device_unlock; exit 130' INT TERM
 
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell am start -n $PKG/.HSActivity >/dev/null
 echo "probe: $label started for ${secs}s"
+if [ -n "${PROBE_VIDEO:-}" ]; then
+    v_at=${PROBE_VIDEO%%:*}; v_dur=${PROBE_VIDEO#*:}; (( v_dur > 180 )) && v_dur=180
+    ( sleep $v_at; adb shell screenrecord --size ${PROBE_VIDEO_SIZE:-1752x1096} --time-limit $v_dur --bit-rate 20M /sdcard/hs_probe.mp4 >/dev/null 2>&1
+      adb pull /sdcard/hs_probe.mp4 "$out/$label.mp4" >/dev/null 2>&1; adb shell rm -f /sdcard/hs_probe.mp4 ) &
+    vid=$!
+fi
 t=0
 while (( t < secs )); do
     step=$(( snap > 0 && snap < secs - t ? snap : secs - t ))
@@ -61,7 +72,10 @@ while (( t < secs )); do
     fi
     pid=$(adb shell pidof $PKG | tr -d '\r')
     if [ -z "$pid" ]; then echo "probe: the game is not running at ${t}s"; break; fi
+    top=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E "mResumedActivity|topResumedActivity" | tr -d '\r')
+    case $top in *$PKG*|"") ;; *) echo "probe: at ${t}s another app is in front: $top";; esac
 done
+[ -n "${vid:-}" ] && { wait $vid 2>/dev/null; [ -s "$out/$label.mp4" ] && echo "probe: video $out/$label.mp4"; }
 on_dev "cat files/log/boot-last.log" > "$out/$label.log" 2>/dev/null
 echo "probe: log $out/$label.log ($(wc -l < "$out/$label.log" | tr -d ' ') lines), $(ls "$out"/${label}_t*.png 2>/dev/null | wc -l | tr -d ' ') screenshots"
 grep -E "FATAL|Fatal signal|SIGSEGV|SIGBUS|SIGABRT|backtrace" "$out/$label.logcat" | head -5
@@ -69,7 +83,7 @@ grep -E "FATAL|Fatal signal|SIGSEGV|SIGBUS|SIGABRT|backtrace" "$out/$label.logca
 # (lmkd), which kills even a foreground app once zram swap runs out (seen
 # with inFAMOUS on this tablet). The -b all buffers carry its verdict.
 adb logcat -d -b all 2>/dev/null | grep -E "killinfo|am_proc_died|SwapFreeLow|lowmemorykiller" \
-    | grep -iE "$PKG|SwapFreeLow" > "$out/$label.lmk" || true
+    | grep -F "$PKG" > "$out/$label.lmk" || true
 [ -s "$out/$label.lmk" ] && { echo "probe: low-memory killer lines ($out/$label.lmk):"; head -3 "$out/$label.lmk"; }
 adb shell dumpsys meminfo $PKG 2>/dev/null | grep -E "TOTAL PSS|TOTAL RSS|Graphics:|Native Heap:" > "$out/$label.mem" || true
 exit 0
