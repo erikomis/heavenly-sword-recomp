@@ -17,6 +17,8 @@
 #   BUILD_JOBS=n     parallel compiles (default 2)
 #   BUILD_KEEP_GOING=1  do not stop at the first failed file (ninja -k 0)
 #   BUILD_ALLOW_FULL=1  allow compiling every lifted chunk (a first build does)
+#   HS_LIFT_OPT=0    compile the plain lift instead of tools/lift_opt.py's copy
+#                    (cache/lift_opt/<title>); HS_LIFT_OPT_PASSES picks the passes
 #   HS_PGO=generate|use, HS_PGO_PROFILE=<.profdata>  profile-guided builds, set
 #                    at configure time (tools/android/pgo.sh drives them, each
 #                    in its own HS_ANDROID_BUILD directory)
@@ -74,6 +76,35 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 echo $$ > "$LOCK/pid"; echo "$OWNER (android)" > "$LOCK/owner"
 trap 'rm -rf "$LOCK"' EXIT
+
+# The PPU lift is compiled from an optimised copy (tools/lift_opt.py) unless
+# HS_LIFT_OPT=0. On the tablet's chapter 1 fight this measured 19.03 and
+# 18.61 fps against 18.10 and 17.83 for the plain lift, in both run orders.
+# Passes: tail calls stay on the frame (musttail), so the thread-local
+# trampoline test after every call goes away; compares feed their branches
+# directly; XER.SO is dropped (HS writes only CA to XER); __restrict ctx; NaN
+# tests on float results only. The copy is rewritten only where its text
+# changes, so an unchanged lift recompiles nothing.
+if [ "${HS_LIFT_OPT:-1}" != 0 ]; then
+    OPT_DIR=$HS_ROOT/cache/lift_opt/${HS_RECOMP:t}
+    echo "android build: lift_opt $HS_RECOMP -> $OPT_DIR"
+    optlog=$HS_ROOT/cache/lift_opt.log
+    "$PY" -I "$HS_ROOT/tools/lift_opt.py" "$HS_RECOMP" "$OPT_DIR" \
+        --passes ${HS_LIFT_OPT_PASSES:-drain,so,cr,noalias,nan,tail} -j ${HS_LIFT_OPT_JOBS:-4} \
+        > "$optlog" 2>&1 || { tail -20 "$optlog"; print -u2 "android build: lift_opt failed"; exit 1; }
+    grep -E "^lift_opt: [0-9]+ files|tail:" "$optlog" | cut -c1-200
+    HS_RECOMP=$OPT_DIR
+fi
+# A build directory configured for the other tree is pointed at this one
+# (its other settings, PGO included, stay as they were).
+if [ -f "$ABUILD/CMakeCache.txt" ] && [ "$1" != "--configure" ]; then
+    was=$(sed -n 's/^RECOMP_DIR:PATH=//p' "$ABUILD/CMakeCache.txt")
+    if [ "$was" != "$HS_RECOMP" ]; then
+        echo "android build: lift was $was, now $HS_RECOMP"
+        cmake -DRECOMP_DIR="$HS_RECOMP" "$ABUILD" > "$HS_ROOT/cache/android-configure.log" 2>&1 \
+            || { tail -30 "$HS_ROOT/cache/android-configure.log"; exit 1; }
+    fi
+fi
 
 if [ ! -f "$ABUILD/build.ninja" ] || [ "$1" = "--configure" ]; then
     echo "android build: configuring $ABUILD"

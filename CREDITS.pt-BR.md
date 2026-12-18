@@ -35,6 +35,9 @@ Este port só existe por causa do trabalho abaixo. Obrigado a todos.
   neste repositório.
 - [sp00nznet/twistedmetal](https://github.com/sp00nznet/twistedmetal) — o
   `tools/decrypt_self.py` (MIT), base do decriptador deste port.
+- [timboat/demons-souls-recomp](https://github.com/timboat/demons-souls-recomp) — o
+  `tools/lift_opt.py` (MIT), os passes pós-lift pelos quais o build Android
+  compila o código PPU.
 - [Dear ImGui](https://github.com/ocornut/imgui) — Omar Cornut e
   colaboradores, MIT (o menu dentro do jogo, parte do patch do toolkit).
 - [PS3 Developer Wiki](https://www.psdevwiki.com/ps3/) — a documentação de

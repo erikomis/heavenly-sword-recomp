@@ -188,6 +188,35 @@ From the ports above and from other Android recomps (research 2026-12-17):
     wait stays (17.25 vs 17.0).
   - Spinning 200 us instead of 20 before parking on the lock-line mutex:
     16.5, worse.
+- 2026-12-18: the Android build compiles the PPU lift from an optimised
+  copy written by `tools/lift_opt.py` (vendored from the Demon's Souls
+  recomp, MIT) into `cache/lift_opt/<title>`; `HS_LIFT_OPT=0` builds the
+  plain lift. Passes drain, so, cr, noalias, nan and tail: a tail transfer
+  to another fragment becomes a `[[clang::musttail]]` call, and as no chunk
+  writes `g_trampoline_fn` after that, the thread-local test after every
+  call is compiled out; a compare that only feeds a branch is tested
+  directly instead of through `ctx->cr`; XER.SO is dropped (every XER write
+  here touches CA only, checked over the 1466 writes); `ctx` is
+  `__restrict`; the float NaN rules are tested only on a NaN result. The
+  runtime's only write of `g_trampoline_fn` restores the value a callback
+  found, so nothing is left pending. Same v1 PGO profile, back-to-back
+  pairs in both orders:
+
+  | run | build | fps |
+  |---|---|---|
+  | ch1x | lift_opt | 19.03 |
+  | ch1v2 | plain | 18.10 |
+  | ch1v3 | plain | 17.83 |
+  | ch1x2 | lift_opt | 18.61 |
+
+  About +0.8 fps. The linker's TLS resolver fell from 2.7% to 1.7% of the
+  main thread; what is left there comes from two thread-local counters of
+  the hot-read detector in the out-of-line `vm_read*`, and in the job
+  threads from the SPU lifter's own trampoline pointer. Frames and a video
+  of the fight (flicker_scan: no whole-view blinks) are unchanged. The
+  main thread still spends about 28% of its samples in the job-wait spin
+  while the five job threads are each busy 35-40%: the jobs wait on the
+  order the frame issues them in, not on SPU throughput.
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the
   game only times out in `GcKernel::Present()` every 4 s (ch1e/ch1f, a
