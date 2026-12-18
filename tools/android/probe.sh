@@ -108,9 +108,24 @@ done
 if [ -n "${perfjob:-}" ]; then
     wait $perfjob 2>/dev/null
     if [ -s "$out/$label.perf.data" ]; then
-        sp=$(print -l ${ANDROID_HOME:-/nonexistent}/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N) \
-                     ${HS_ANDROID_DEPS:-/nonexistent}/sdk/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N) \
-                     /Users/Shared/r1android/toolchains/sdk/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N) | tail -1)
+        # The first simpleperf found, the user's own SDKs first, and only one
+        # that this user owns and nobody else can write to, all the way up
+        # (the shared one in /Users/Shared included).
+        own_path() {
+            local p=$1 owner perm
+            while [ -n "$p" ] && [ "$p" != / ]; do
+                owner=$(stat -f %Su "$p" 2>/dev/null) && perm=$(stat -f %Lp "$p" 2>/dev/null) || return 1
+                [ "$owner" = "$(id -un)" ] && (( (8#$perm & 8#022) == 0 )) || return 1
+                p=${p:h}
+                case $p in /Users/Shared|/Users|/Users/$(id -un)) return 0 ;; esac
+            done
+        }
+        sp=
+        for c in ${ANDROID_HOME:-/nonexistent}/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N) \
+                 ${HS_ANDROID_DEPS:-/nonexistent}/sdk/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N) \
+                 /Users/Shared/r1android/toolchains/sdk/ndk/*/simpleperf/bin/darwin/x86_64/simpleperf(N); do
+            own_path "$c" && { sp=$c; break; }
+        done
         if [ -n "$sp" ]; then
             { "$sp" report -i "$out/$label.perf.data" --symdir "$HS_ROOT/build/android-arm64" --sort comm 2>/dev/null | head -40
               echo; "$sp" report -i "$out/$label.perf.data" --symdir "$HS_ROOT/build/android-arm64" --sort comm,symbol 2>/dev/null | head -80
