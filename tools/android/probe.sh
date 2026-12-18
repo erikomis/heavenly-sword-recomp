@@ -58,11 +58,25 @@ restore() {
     # The launcher in front again: other ports' scripts refuse to start over
     # a foreign app.
     adb shell input keyevent KEYCODE_HOME
+    [ -n "${stay_prev:-}" ] && adb shell settings put global stay_on_while_plugged_in "$stay_prev"
     on_dev "if [ -f files/env.txt.probe-saved ]; then mv files/env.txt.probe-saved files/env.txt; else rm -f files/env.txt; fi"
 }
 trap 'restore; hs_device_unlock' EXIT; trap 'restore; hs_device_unlock; exit 130' INT TERM
 
+# The screen on and unlocked for the whole run: with the display asleep the
+# activity never gets a surface, the renderer never opens its window, and the
+# game only times out in GcKernel::Present() every 4 s (ch1e/ch1f, a black
+# run that looked like a 0.2 fps regression). The previous stay-on setting is
+# put back by restore().
+stay_prev=$(adb shell settings get global stay_on_while_plugged_in | tr -d '\r')
+adb shell svc power stayon true
 adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard 2>/dev/null
+for i in {1..20}; do
+    adb shell dumpsys power | grep -q "mWakefulness=Awake" && \
+        ! adb shell dumpsys window | grep -q "isKeyguardShowing=true" && break
+    sleep 0.5
+done
 adb shell am start -n $PKG/.HSActivity >/dev/null
 echo "probe: $label started for ${secs}s"
 if [ -n "${PROBE_VIDEO:-}" ]; then
@@ -82,7 +96,7 @@ if [ -n "${PROBE_PERF:-}" ]; then
 fi
 top_at=(${=PROBE_TOP:-})
 : > "$out/$label.top"
-t=0
+t=0; win_ok=0
 while (( t < secs )); do
     step=$(( snap > 0 && snap < secs - t ? snap : secs - t ))
     sleep $step; (( t += step ))
@@ -104,6 +118,12 @@ while (( t < secs )); do
     done
     top=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 -E "mResumedActivity|topResumedActivity" | tr -d '\r')
     case $top in *$PKG*|"") ;; *) echo "probe: at ${t}s another app is in front: $top";; esac
+    adb shell dumpsys power | grep -q "mWakefulness=Awake" || echo "probe: at ${t}s the screen is asleep"
+    if (( t >= 30 && ! win_ok )); then
+        if on_dev "grep -q \"Vulkan backend init OK\" files/log/boot-last.log"; then win_ok=1
+        else echo "probe: WARNING at ${t}s the renderer has not opened its window (screen off or locked?): this run measures nothing"; win_ok=1
+        fi
+    fi
 done
 if [ -n "${perfjob:-}" ]; then
     wait $perfjob 2>/dev/null
