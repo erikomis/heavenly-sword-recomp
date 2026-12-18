@@ -5768,6 +5768,26 @@ index 0a0c8540..54ee6803 100644
  #endif
  
  /* SYNC_WATCH=<hex ea>: log every HLE operation on that one mutex with its word
+diff --git a/libs/system/cellGame.c b/libs/system/cellGame.c
+index 538c61df..55bcb5ac 100644
+--- a/libs/system/cellGame.c
++++ b/libs/system/cellGame.c
+@@ -134,7 +134,14 @@ static int dir_exists(const char* path)
+ static s32 content_free_kb(void)
+ {
+     char path[CELL_GAME_PATH_MAX];
+-    snprintf(path, sizeof(path), "%s", s_content_path[0] ? s_content_path : ".");
++    /* content_root(), not s_content_path: before the first resolve that still
++     * holds the relative default, and the walk up from it ends at the working
++     * directory's volume. On the Mac that is the checkout's disk, so it went
++     * unnoticed; an Android app runs in "/", the read-only system partition
++     * with nothing free, and Heavenly Sword's install check failed with no
++     * space (funcStat result -1, "a problem accessing critical game data"). */
++    const char* root = content_root();
++    snprintf(path, sizeof(path), "%s", root[0] ? root : ".");
+     for (;;) {
+ #ifdef _WIN32
+         ULARGE_INTEGER available;
 diff --git a/libs/system/cellSaveData.c b/libs/system/cellSaveData.c
 index d9210823..d7e7031d 100644
 --- a/libs/system/cellSaveData.c
@@ -6121,6 +6141,24 @@ index 30290c73..fe39740a 100644
  s32 sys_prx_exitspawn_with_level(void);
  s32 sys_prx_get_module_id_by_name(const char* name, u64 flags, u32* id);
  
+diff --git a/libs/system/tests/test_game_space.c b/libs/system/tests/test_game_space.c
+index 138bc347..082848d5 100644
+--- a/libs/system/tests/test_game_space.c
++++ b/libs/system/tests/test_game_space.c
+@@ -37,6 +37,13 @@ const char* ppu_vfs_root = ".";
+ int main(void)
+ {
+     vm_base = calloc(1, 65536); assert(vm_base);
++    /* Before anything resolved the content root, the free space is that of
++     * $PS3_HDD0_ROOT's volume, not of the relative default's (the working
++     * directory: "/" on Android, read-only and full). */
++    setenv("PS3_HDD0_ROOT", "/ps3recomp-hdd0-test", 1);
++    assert(content_free_kb() == 12 * 1024 * 1024);
++    unsetenv("PS3_HDD0_ROOT");
++    queries = 0;
+     cellGame_set_content_path("/ps3recomp-missing-space-test/content/game");
+     memcpy(vm_base + 0x100, "TEST00000", 10);
+     assert(cellGameDataCheck(3, (void*)0x100, (void*)0x200) == CELL_GAME_RET_NONE);
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
 index 4929d89c..bc768918 100644
 --- a/libs/video/cellGcmSys.c

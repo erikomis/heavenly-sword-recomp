@@ -40,11 +40,14 @@ in heavy play.
 HS's `rsx_draw_engine.h` backend table differs from every other port's (R2:
 327 changed lines, PES: 144). The Vulkan backend has to implement HS's
 operations; the other ports' backends are mined for fixes, not copied.
-Operations HS uses with Metal that the Vulkan backend lacks (2026-12-17):
-`texture_create_3d`, `texture_upload_3d`, `depth_as_color`,
-`clear_color_rect`, `clear_depth_stencil_rect`, `depth_snapshot_into`,
-`set_hud`, `vbuf_create`, `draw_vbuf`, `vbuf_release` (and the three
-frame-generation hooks, not needed).
+The backend in use is the Resistance port's (the most worked-on on Adreno),
+with the eight operations of its table that HS's engine has no slot for
+taken out. It already has the rectangle clears. Operations HS uses with
+Metal that it still lacks (2026-12-17), all optional (the engine falls
+back): `texture_create_3d`/`texture_upload_3d` (a volume becomes its first
+slice), `depth_as_color`, `depth_snapshot_into`, `set_hud`, and
+`vbuf_create`/`draw_vbuf`/`vbuf_release` in HS's form (R1's take no
+indices). The frame-generation hooks are not needed.
 
 ## Performance plan, in order, each measured on the tablet before and after
 
@@ -80,11 +83,20 @@ From the ports above and from other Android recomps (research 2026-12-17):
 
 - 2026-12-17: toolkit builds for Android (CMake branch, ELF fiber, bionic
   affinity, cellPad's menu flag off the Mac); `android/`, `port/hs_android.cpp`,
-  `tools/android/{build,package_apk,push_data,device}.sh`. First full
-  libmain.so build running. Not yet on the tablet.
+  `tools/android/{build,package_apk,push_data,device}.sh`.
+- 2026-12-17: ADPF session (19 threads join through host_worker_qos.h),
+  Adreno turbo, 1 us timer slack; FFmpeg in the APK for the PAMF movies.
+  The launcher has an Android (experimental) card (`tools/android_apk.sh`).
+- 2026-12-17: **boots on the tablet** (TB390FU, Adreno 825, Vulkan 1.3):
+  swapchain 3504x2190 mailbox, the present thread on, and the autosave
+  notice drawn correctly at about 60 presents a second. PSS 420 MB,
+  graphics 127 MB.
 
 ## Sharing the tablet
 
 Several ports test on one tablet. Every script that uses it takes
 `/Users/Shared/r1android/device-<serial>.lock` (the GTA2 port's convention,
-`tools/android/device.sh`) and gives it back when done.
+`tools/android/device.sh`) and gives it back when done. The lock is set
+up at each script's top level: in zsh an EXIT trap set inside a function
+fires when the function returns, and an early version gave the tablet back
+a second after taking it.
