@@ -1611,7 +1611,7 @@ index 49e13905..24f12d08 100644
  s32 cellKbSetReadMode(u32 port_no, u32 rmode);
  s32 cellKbSetCodeType(u32 port_no, u32 codetype);
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index ab241cfa..308060e3 100644
+index ab241cfa..42f2330a 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -9,6 +9,36 @@
@@ -1844,14 +1844,10 @@ index ab241cfa..308060e3 100644
 +    if (v > 200) v = 200;
 +    return (int)v;
 +}
- 
--/* The two host motor levels (0-65535) for a PS3 actuator request. */
--static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
++
 +static int s_rumble_pct = -1;
 +static int pad_rumble_strength(void)
- {
--    *lo = (u16)(large * 257u);
--    *hi = small_on ? 0xFFFFu : 0u;
++{
 +    int s = s_rumble_pct;
 +    if (s < 0) {
 +        s = pad_rumble_strength_from(getenv("PS3_RUMBLE"), getenv("PS3_RUMBLE_STRENGTH"));
@@ -1859,9 +1855,10 @@ index ab241cfa..308060e3 100644
 +        s_rumble_pct = s;
 +    }
 +    return s;
- }
++}
  
--/* Keyboard fallback for port 0.
+-/* The two host motor levels (0-65535) for a PS3 actuator request. */
+-static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
 +/* The in-game menu (ps3_overlay.mm): rumble strength in percent, 0 = off. */
 +int  cellPad_host_rumble_strength(void)       { return pad_rumble_strength(); }
 +void cellPad_host_set_rumble_strength(int pct) { s_rumble_pct = pct < 0 ? 0 : pct > 200 ? 200 : pct; }
@@ -1869,13 +1866,16 @@ index ab241cfa..308060e3 100644
 +/* The two host motor levels (0-65535) for a PS3 actuator request, at `pct`
 + * percent strength. */
 +static void pad_rumble_levels(u8 small_on, u8 large, int pct, u16* lo, u16* hi)
-+{
+ {
+-    *lo = (u16)(large * 257u);
+-    *hi = small_on ? 0xFFFFu : 0u;
 +    unsigned long l = (unsigned long)large * 257ul * (unsigned long)pct / 100ul;
 +    unsigned long h = small_on ? 65535ul * (unsigned long)pct / 100ul : 0;
 +    *lo = (u16)(l > 65535ul ? 65535ul : l);
 +    *hi = (u16)(h > 65535ul ? 65535ul : h);
-+}
-+
+ }
+ 
+-/* Keyboard fallback for port 0.
 +/* Keyboard fallback for port 0 (Windows, and hosts whose keyboard is SDL's;
 + * macOS reads the keyboard and mouse through PS3_INPUT_MAP instead, see
 + * pad_poll_keys).
@@ -2438,10 +2438,33 @@ index ab241cfa..308060e3 100644
      }
      memset(s_sdl_controllers, 0, sizeof(s_sdl_controllers));
      for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) s_sdl_ids[p] = -1;
-@@ -789,6 +1362,425 @@ static unsigned long long pad_now_ms(void)
+@@ -789,6 +1362,467 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
++/* Port state from a button mask and stick positions (0-255, centre 128): the
++ * keyboard (macOS) and the on-screen pad. */
++static void pad_apply(PadHostState* hs, u16 btns, int lx, int ly, int rx, int ry)
++{
++    hs->buttons = btns;
++    hs->connected = 1;
++    hs->analog_lx = (u8)lx; hs->analog_ly = (u8)ly;
++    hs->analog_rx = (u8)rx; hs->analog_ry = (u8)ry;
++    hs->trigger_l2 = (btns & CELL_PAD_CTRL_L2) ? 255 : 0;
++    hs->trigger_r2 = (btns & CELL_PAD_CTRL_R2) ? 255 : 0;
++    const u8 full = 255;
++    hs->press_up       = (btns & CELL_PAD_CTRL_UP)       ? full : 0;
++    hs->press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? full : 0;
++    hs->press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? full : 0;
++    hs->press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? full : 0;
++    hs->press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? full : 0;
++    hs->press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? full : 0;
++    hs->press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? full : 0;
++    hs->press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? full : 0;
++    hs->press_l1       = (btns & CELL_PAD_CTRL_L1)       ? full : 0;
++    hs->press_r1       = (btns & CELL_PAD_CTRL_R1)       ? full : 0;
++}
++
 +#if PAD_KBM_HOST_INPUT
 +/* ---------------------------------------------------------------------------
 + * Keyboard and mouse (macOS)
@@ -2480,28 +2503,6 @@ index ab241cfa..308060e3 100644
 + *                            Cmd or leaving the app releases it)
 + *   PS3_MOUSE_LOG=1          print what the mouse does to the stick
 + * -------------------------------------------------------------------------*/
-+
-+/* Port-0 state from a button mask and stick positions (0-255, centre 128). */
-+static void pad_apply(PadHostState* hs, u16 btns, int lx, int ly, int rx, int ry)
-+{
-+    hs->buttons = btns;
-+    hs->connected = 1;
-+    hs->analog_lx = (u8)lx; hs->analog_ly = (u8)ly;
-+    hs->analog_rx = (u8)rx; hs->analog_ry = (u8)ry;
-+    hs->trigger_l2 = (btns & CELL_PAD_CTRL_L2) ? 255 : 0;
-+    hs->trigger_r2 = (btns & CELL_PAD_CTRL_R2) ? 255 : 0;
-+    const u8 full = 255;
-+    hs->press_up       = (btns & CELL_PAD_CTRL_UP)       ? full : 0;
-+    hs->press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? full : 0;
-+    hs->press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? full : 0;
-+    hs->press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? full : 0;
-+    hs->press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? full : 0;
-+    hs->press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? full : 0;
-+    hs->press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? full : 0;
-+    hs->press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? full : 0;
-+    hs->press_l1       = (btns & CELL_PAD_CTRL_L1)       ? full : 0;
-+    hs->press_r1       = (btns & CELL_PAD_CTRL_R1)       ? full : 0;
-+}
 +
 +/* A stick value from a mouse speed (stick units, + = right/down) past a
 + * dead zone of `dz`. */
@@ -2861,13 +2862,55 @@ index ab241cfa..308060e3 100644
 +    }
 +}
 +
++/* On-screen controls: a port's touch overlay (Android) hands its state in
++ * through ps3_pad_touch_set from its UI thread. It drives port 0, and with a
++ * real controller there it adds to it as the keyboard does: buttons OR-ed, a
++ * stick the overlay moves wins over the pad's. Nothing changes until a port
++ * calls it. */
++static uint32_t s_touch_btns, s_touch_axes, s_touch_on;
++/* Presses not yet polled: a tap shorter than the game's frame (55 ms at
++ * 18 fps) would otherwise fall between two reads and be lost. */
++static uint32_t s_touch_latch;
++
++/* buttons: CELL_PAD_CTRL_* (SELECT bit 0 .. SQUARE bit 15); axes: lx | ly<<8
++ * | rx<<16 | ry<<24, 0 = left/up, 128 = centre, 255 = right/down. */
++void ps3_pad_touch_set(uint32_t buttons, uint32_t axes)
++{
++    __atomic_store_n(&s_touch_btns, buttons & 0xFFFFu, __ATOMIC_RELAXED);
++    __atomic_fetch_or(&s_touch_latch, buttons & 0xFFFFu, __ATOMIC_RELAXED);
++    __atomic_store_n(&s_touch_axes, axes, __ATOMIC_RELAXED);
++    __atomic_store_n(&s_touch_on, 1u, __ATOMIC_RELEASE);
++}
++
++static void pad_poll_touch(void)
++{
++    if (!__atomic_load_n(&s_touch_on, __ATOMIC_ACQUIRE)) return;
++    const uint32_t b = __atomic_load_n(&s_touch_btns, __ATOMIC_RELAXED)
++                     | __atomic_exchange_n(&s_touch_latch, 0u, __ATOMIC_RELAXED);
++    const uint32_t a = __atomic_load_n(&s_touch_axes, __ATOMIC_RELAXED);
++    int lx = (int)(a & 0xFF), ly = (int)((a >> 8) & 0xFF);
++    int rx = (int)((a >> 16) & 0xFF), ry = (int)(a >> 24);
++    PadHostState* hs = &s_host_state[0];
++    if (!hs->connected) { pad_apply(hs, (u16)b, lx, ly, rx, ry); return; }
++    if (!b && lx == 128 && ly == 128 && rx == 128 && ry == 128) return;
++    const u8 l2 = hs->trigger_l2, r2 = hs->trigger_r2;
++    if (lx == 128) lx = hs->analog_lx;
++    if (ly == 128) ly = hs->analog_ly;
++    if (rx == 128) rx = hs->analog_rx;
++    if (ry == 128) ry = hs->analog_ry;
++    pad_apply(hs, (u16)(b | hs->buttons), lx, ly, rx, ry);
++    if (l2 > hs->trigger_l2) hs->trigger_l2 = l2;   /* keep an analog trigger's own value */
++    if (r2 > hs->trigger_r2) hs->trigger_r2 = r2;
++}
++
  static void pad_poll_backend(void)
  {
      static unsigned long long s_last_ms = 0;
-@@ -806,7 +1798,19 @@ static void pad_poll_backend(void)
+@@ -806,7 +1840,20 @@ static void pad_poll_backend(void)
  #elif PAD_BACKEND_SDL2
      pad_poll_sdl2();
  #endif
++    pad_poll_touch();     /* on-screen controls count as the controller: the menu reads them */
 +    pad_overlay_gate();   /* the controllers alone: before the keys join in */
 +#if PAD_KBM_HOST_INPUT
 +    /* PS3_INPUT_MODE=keyboard: the game does not see the controllers (they
@@ -2884,7 +2927,7 @@ index ab241cfa..308060e3 100644
      pad_track_assign();
      pad_unlock();
  }
-@@ -829,6 +1833,7 @@ s32 cellPadInit(u32 max_connect)
+@@ -829,6 +1876,7 @@ s32 cellPadInit(u32 max_connect)
      if (max_connect == 0 || max_connect > 127)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
@@ -2892,7 +2935,7 @@ index ab241cfa..308060e3 100644
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
-@@ -1496,18 +2501,26 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1496,18 +2544,26 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -2924,7 +2967,7 @@ index ab241cfa..308060e3 100644
          XINPUT_VIBRATION vib;
          vib.wLeftMotorSpeed  = (WORD)lo;
          vib.wRightMotorSpeed = (WORD)hi;
-@@ -1516,11 +2529,15 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1516,11 +2572,15 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  #endif
  
  #if PAD_BACKEND_SDL2
@@ -4253,7 +4296,7 @@ index 00000000..f84b809e
 +    return 0;
 +}
 diff --git a/libs/input/tests/test_pad_hotplug.c b/libs/input/tests/test_pad_hotplug.c
-index 6903c4cd..533ac395 100644
+index 6903c4cd..62c48604 100644
 --- a/libs/input/tests/test_pad_hotplug.c
 +++ b/libs/input/tests/test_pad_hotplug.c
 @@ -119,6 +119,15 @@ int SDL_PeepEvents(SDL_Event* ev, int n, SDL_eventaction action, Uint32 lo, Uint
@@ -4272,6 +4315,42 @@ index 6903c4cd..533ac395 100644
  
  /* ---- helpers ---------------------------------------------------------------- */
  static void poll_once(void)
+@@ -229,6 +238,35 @@ int main(void)
+     poll_once();
+     assert(s_sdl_controllers[2] == (SDL_GameController*)c);
+ 
++    /* The on-screen pad (ps3_pad_touch_set) adds to port 0's controller:
++     * buttons OR-ed, its stick wins only while moved; let go, nothing sticks. */
++    const uint32_t centre = 128u | 128u << 8 | 128u << 16 | 128u << 24;
++    ps3_pad_touch_set(CELL_PAD_CTRL_CROSS, centre);
++    assert(data_digital2(0) & CROSS_BIT);
++    a3->buttons = 1u << SDL_CONTROLLER_BUTTON_B;
++    { unsigned d = data_digital2(0); assert((d & CROSS_BIT) && (d & CIRCLE_BIT)); }
++    a3->buttons = 0;
++    ps3_pad_touch_set(0, 255u | 128u << 8 | 128u << 16 | 128u << 24);   /* left stick full right */
++    poll_once();
++    assert(s_host_state[0].analog_lx == 255);   /* the pad keeps its own Y (127 at rest) */
++    ps3_pad_touch_set(0, centre);
++    assert(!(data_digital2(0) & (CROSS_BIT | CIRCLE_BIT)));
++    /* With no controller on port 0 the touch pad drives it alone. */
++    a3->present = 0;
++    fake_event(SDL_CONTROLLERDEVICEREMOVED);
++    poll_once();
++    assert(!s_sdl_controllers[0]);
++    ps3_pad_touch_set(CELL_PAD_CTRL_CROSS, centre);
++    assert(data_digital2(0) & CROSS_BIT);
++    ps3_pad_touch_set(0, centre);
++    assert(!(data_digital2(0) & CROSS_BIT));
++    /* A tap shorter than a poll still reaches the game, once. */
++    ps3_pad_touch_set(CELL_PAD_CTRL_CROSS, centre);
++    ps3_pad_touch_set(0, centre);
++    assert(data_digital2(0) & CROSS_BIT);
++    assert(!(data_digital2(0) & CROSS_BIT));
++    a3->present = 1;   /* closed by cellPadEnd below as before */
++
+     assert(cellPadEnd() == CELL_OK);
+     assert(a3->closed && b2->closed && c->closed);
+     printf("test_pad_hotplug: ok\n");
 diff --git a/libs/input/tests/test_pad_input_map.c b/libs/input/tests/test_pad_input_map.c
 new file mode 100644
 index 00000000..9ac93191

@@ -217,6 +217,22 @@ From the ports above and from other Android recomps (research 2026-12-17):
   main thread still spends about 28% of its samples in the job-wait spin
   while the five job threads are each busy 35-40%: the jobs wait on the
   order the frame issues them in, not on SPU throughput.
+
+  A PGO profile retrained on the lift_opt tree (no hash mismatch left)
+  ran faster (19.7 fps in ch1y2 against 18.5 and 17.6 for the v1 profile
+  in ch1x3/ch1x4) but failed 3 runs of 5: ch1y froze at 489 s and ch1y5
+  at 425 s, both right after the job lanes were halted by the DMA repeat
+  watchdog on line 0x10327A80 (the routine idle halts are on 0x10327A00,
+  every ~32 s outside the fight), and ch1y4 corrupted guest state at
+  496 s: null-page stores from func_0078DD30, then out-of-range reads --
+  the same signature as the PGO crash in ch1i. No v1-profile run of
+  lift_opt (four) and no plain run failed. The profile stays v1 and the
+  v3 profile is kept in cache/pgo/old; the corruption is a latent bug the
+  profile's timing or code layout exposes, still to be found.
+
+  The default build (no PGO) with lift_opt: three runs (ch1z, ch1z2,
+  ch1z3) reached the end, 16.7, 16.3 and 16.0 fps in the fight.
+
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the
   game only times out in `GcKernel::Present()` every 4 s (ch1e/ch1f, a
@@ -224,6 +240,25 @@ From the ports above and from other Android recomps (research 2026-12-17):
   the screen on for the run and warns when the renderer's window is
   missing at 30 s.
 
+## Controls
+
+A controller (Bluetooth or USB) works as on the Mac. Without one, the app
+draws a pad over the game (`HSActivity` + `TouchControls`, an Android view
+above SDL's surface): a floating left stick that starts where the thumb
+lands in the lower left, the face buttons in a diamond on the right, L1/L2
+and R1/R2 in the top corners, the d-pad above the stick, a small right
+stick beside the face buttons, Select and Start at the top, and MENU, which
+presses L3+R3 (the in-game menu). The round button at the top hides the
+pad and shows it again (remembered). Using a controller hides it until the
+screen is touched.
+
+The state goes through JNI to `ps3_pad_touch_set` in the toolkit's cellPad,
+which adds it to port 0 the way the Mac's keyboard is added: buttons
+OR-ed, a stick wins while it is moved, so a controller and the touch pad
+work together. A press is kept until the game has polled it once, so a
+tap shorter than a frame (55 ms at 18 fps) is not lost. In `env.txt`:
+`HS_TOUCH=0` (no pad), `HS_TOUCH_SCALE=1.2` (size, 0.5-2),
+`HS_TOUCH_OPACITY=0.6` (0.1-1).
 ## Sharing the tablet
 
 Several ports test on one tablet. Every script that uses it takes

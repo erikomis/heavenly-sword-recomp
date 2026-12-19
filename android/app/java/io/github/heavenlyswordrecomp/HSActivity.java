@@ -1,12 +1,27 @@
 package io.github.heavenlyswordrecomp;
 
 import android.os.Bundle;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.libsdl.app.SDLActivity;
 
 /** SDL's activity with this port's libraries. libmain.so is the game (port/). */
 public class HSActivity extends SDLActivity {
+    /** The on-screen pad's state, to cellPad's port 0 (port/hs_android.cpp). */
+    static native void nativeTouchPad(int buttons, int axes);
+
+    private TouchControls touch;
+
     @Override
     protected String[] getLibraries() {
         // The NDK's shared C++ runtime first: libSDL2.so and libmain.so need it.
@@ -17,5 +32,58 @@ public class HSActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (mLayout == null || mBrokenLibraries) return;
+        Map<String, String> env = readEnv(new File(getFilesDir(), "env.txt"));
+        if ("0".equals(env.get("HS_TOUCH"))) return;
+        touch = new TouchControls(this, number(env.get("HS_TOUCH_SCALE"), 1f, 0.5f, 2f),
+                                  number(env.get("HS_TOUCH_OPACITY"), 0.8f, 0.1f, 1f));
+        mLayout.addView(touch, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                                          ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private static boolean fromGamepad(InputDevice dev, int source) {
+        int s = dev != null ? dev.getSources() | source : source;
+        return (s & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+            || (s & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (touch != null && fromGamepad(event.getDevice(), event.getSource())
+                && KeyEvent.isGamepadButton(event.getKeyCode()))
+            touch.onGamepadUsed();
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (touch != null && fromGamepad(event.getDevice(), event.getSource())) touch.onGamepadUsed();
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    /** env.txt: VAR=value per line, # comments (hs_android.cpp reads it too). */
+    private static Map<String, String> readEnv(File f) {
+        Map<String, String> m = new HashMap<>();
+        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+            for (String line; (line = r.readLine()) != null; ) {
+                line = line.trim();
+                int eq = line.indexOf('=');
+                if (line.isEmpty() || line.startsWith("#") || eq <= 0) continue;
+                m.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+            }
+        } catch (Exception ignored) {
+            /* no file: the defaults */
+        }
+        return m;
+    }
+
+    private static float number(String s, float def, float lo, float hi) {
+        if (s == null) return def;
+        try {
+            float v = Float.parseFloat(s);
+            return v < lo ? lo : v > hi ? hi : v;
+        } catch (NumberFormatException e) {
+            return def;
+        }
     }
 }

@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 #include <dirent.h>
+#include <jni.h>
 #include <sched.h>
 
 #include <atomic>
@@ -491,6 +492,25 @@ static void pgo_start(const std::string& root)
     printf("[android] PGO: instrumented build, counters to %s\n", pattern.c_str());
 }
 #endif
+
+/* ---------------------------------------------------------------------------
+ * On-screen controls
+ *
+ * HSActivity's TouchControls view draws the pad over the game and sends its
+ * state here from the UI thread on every change: buttons as CELL_PAD_CTRL_*
+ * bits, the sticks packed lx | ly<<8 | rx<<16 | ry<<24. cellPad merges it
+ * into port 0, so a real controller and the touch pad work together.
+ * -----------------------------------------------------------------------*/
+extern "C" void ps3_pad_touch_set(uint32_t buttons, uint32_t axes);
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_heavenlyswordrecomp_HSActivity_nativeTouchPad(JNIEnv*, jclass, jint buttons, jint axes)
+{
+    static std::atomic<bool> s_said{false};
+    if (buttons && !s_said.exchange(true))
+        printf("[touch] on-screen pad: first press (buttons 0x%04X)\n", (unsigned)buttons);
+    ps3_pad_touch_set((uint32_t)buttons, (uint32_t)axes);
+}
 
 static void set_default(const char* name, const std::string& value)
 {
