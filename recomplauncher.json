@@ -3,8 +3,6 @@
   "format": 1,
   "name": "Heavenly Sword",
   "repo": "erikomis/heavenly-sword-recomp",
-  "requires": ["start", "start.macos", "exit_codes", "settings.json", "settings.choices", "settings.slider", "settings.groups"],
-  "min": "0.90.0-beta.27",
   "game": {
     "kind": "iso_or_folder",
     "label": "Your own copy of Heavenly Sword, US disc BCUS98132: its decrypted disc image (.iso), or its folder with PS3_GAME and PS3_DISC.SFB in it (as RPCS3 uses). Other regions don't work yet.",
@@ -21,8 +19,7 @@
   "prepare": {
     "program": ["Heavenly Sword Launcher.app/Contents/MacOS/heavenly-sword-launcher"],
     "args": ["--prepare", "--game", "{game}"],
-    "label": "Building the game for your Mac from your disc (the first time takes 30 to 60 minutes and about 6 GB; macOS may ask once to install Apple's Command Line Tools, and missing build tools are installed with Homebrew)",
-    "timeout": 7200
+    "label": "Building the game for your Mac from your disc (the first time takes 30 to 60 minutes and about 6 GB; macOS may ask once to install Apple's Command Line Tools, and missing build tools are installed with Homebrew)"
   },
   "config": [
     {
