@@ -26,14 +26,31 @@ hs_device_lock() {   # <what>
     export HS_ANDROID_SERIAL=$serial ANDROID_SERIAL=$serial
     HS_DEVICE_LOCK=/Users/Shared/r1android/device-$serial.lock
     mkdir -p /Users/Shared/r1android 2>/dev/null
-    while ! mkdir "$HS_DEVICE_LOCK" 2>/dev/null; do
+    # The queue between ports: a waiting port keeps <lock>.want fresh with its
+    # owner line, and a port about to take the lock first waits while another
+    # port's .want is under 6 min old (and its pid alive). Back-to-back runs
+    # from one port then leave the tablet to the port queued behind them.
+    local want=${HS_DEVICE_LOCK%.lock}.want me_tag="heavenly-sword $what pid $$ "
+    while true; do
+        local wline=$(cat "$want" 2>/dev/null) wpid wage
+        if [ -n "$wline" ] && [[ $wline != *"pid $$ "* ]]; then
+            wpid=$(print -r -- "$wline" | grep -o 'pid [0-9]*' | tail -1 | cut -d' ' -f2)
+            wage=$(( $(date +%s) - $(stat -f %m "$want" 2>/dev/null || echo 0) ))
+            if (( wage < 360 )) && [[ $wpid == <-> ]] && kill -0 $wpid 2>/dev/null; then
+                (( waited >= max )) && { print -u2 "device: queued behind ${max} s: $wline"; return 1; }
+                (( waited == 0 )) && print -u2 "device: another port is queued first: $wline"
+                sleep 5; (( waited += 5 )); continue
+            fi
+        fi
+        mkdir "$HS_DEVICE_LOCK" 2>/dev/null && break
+        [[ -L $want ]] || print -r -- "$me_tag$(date '+%Y-%m-%d %H:%M:%S')" > "$want"
         owner=$(cat "$HS_DEVICE_LOCK/owner" 2>/dev/null)
-        pid=${owner##* pid }
-        # Stale only when its pid is gone AND the owner file is over 2 min old,
-        # the rule every port on this tablet uses (r1android/ab/devlock.sh): a
-        # holder that is releasing, or has just taken it, is never broken.
+        pid=$(print -r -- "$owner" | grep -o 'pid [0-9]*' | tail -1 | cut -d' ' -f2)
+        # Stale only when its pid is gone AND the owner file is over 15 min
+        # old, the rule the ports sharing this tablet agreed on: a holder that
+        # is releasing, or has just taken it, is never broken.
         local age=$(( $(date +%s) - $(stat -f %m "$HS_DEVICE_LOCK/owner" 2>/dev/null || date +%s) ))
-        if [[ $pid == <-> ]] && ! kill -0 $pid 2>/dev/null && (( age > 120 )); then
+        if [[ $pid == <-> ]] && ! kill -0 $pid 2>/dev/null && (( age > 900 )); then
             print -u2 "device: $HS_DEVICE_LOCK ($owner) is stale: taken over"
             rm -f "$HS_DEVICE_LOCK/owner"; rmdir "$HS_DEVICE_LOCK" 2>/dev/null; continue
         fi
@@ -41,6 +58,7 @@ hs_device_lock() {   # <what>
         (( waited == 0 )) && print -u2 "device: waiting for the tablet, in use by: $owner"
         sleep 5; (( waited += 5 ))
     done
+    grep -qF "pid $$ " "$want" 2>/dev/null && rm -f "$want"
     HS_DEVICE_LOCK_OWNER="heavenly-sword $what pid $$"
     print -r -- "$HS_DEVICE_LOCK_OWNER $(date '+%Y-%m-%d %H:%M:%S')" > "$HS_DEVICE_LOCK/owner"
     # Twice a take was undone seconds later: the port that had just let go
