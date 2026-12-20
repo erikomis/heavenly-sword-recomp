@@ -603,6 +603,10 @@ void hs_android_setup(int* argc, char*** argv)
      * still wake immediately via g_gcm_put_doorbell, while cutting idle
      * scheduler wakeups on mobile big cores. */
     set_default("PS3_FRAMECLOCK_US", "250");
+    /* Skip the per-read TLS spin counters in vm_read8/16/32/64: in a dlopen'd
+     * Android library every TLS access goes through __tlsdesc_dynamic (~1.7%
+     * of the main thread). Override with PPU_HOTREAD=1 when debugging hangs. */
+    set_default("PPU_HOTREAD", "0");
     /* No keyboard on a tablet: SDL controllers only. */
     set_default("PAD_NO_KEYBOARD", "1");
 
