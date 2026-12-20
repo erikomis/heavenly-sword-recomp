@@ -233,6 +233,35 @@ From the ports above and from other Android recomps (research 2026-12-17):
   The default build (no PGO) with lift_opt: three runs (ch1z, ch1z2,
   ch1z3) reached the end, 16.7, 16.3 and 16.0 fps in the fight.
 
+- 2026-12-20: Vulkan performance, stability and consistency pass (branch
+  `feat/vulkan-android-windows`, shared with the separate Windows Vulkan port
+  in `windows/`, `docs/WINDOWS.md`):
+  - **Batched texture creation layout transitions** (`vk_eng_texture_create`):
+    `UNDEFINED -> GENERAL` now joins the open draw batch (`VK_INIT_BATCH=1`,
+    matching color/depth targets) instead of flushing and stalling on a GPU
+    fence every time a new texture streams in or recreates after cache eviction.
+  - **In-place dynamic 2D texture uploads** (`texture_upload_ordered = 1`),
+    **`set_blend_color`**, and **`depth_as_color`** wired into
+    `s_vk_engine_backend`: stops destroying/reallocating `VkImage`s on dynamic
+    texture changes and avoids CPU depth readbacks through guest memory.
+  - **O(1) sampler hash table** (`vk_eng_sampler`), **VS constant dedup**
+    (`vk_eng_bind_vs_constants`), and **narrower render-pass external
+    dependencies** (`VK_NARROW_BARRIERS=1`, fragment/attachment/transfer stages
+    instead of `ALL_COMMANDS_BIT`) to cut RSX-thread CPU and Adreno GPU stalls.
+  - **Direct present-thread swapchain blit** (`vk_pt_show`): blits the staged
+    frame directly into the swapchain image instead of blitting through
+    `s_vk.color` first, removing a full-screen GPU bandwidth pass per frame
+    and preserving `PS3_RES_SCALE` + post-processing (`vk_post_frame`).
+  - **1:1 720p swapchain & 250 µs frame clock** (`port/hs_android.cpp`): sets
+    `PS3RECOMP_VK_SWAPCHAIN_MAX_H=720` (lets Android's Hardware Composer scale
+    720p to the 3504×2190 panel in display hardware at ~8.3× fewer present
+    pixels; override in `env.txt`) and `PS3_FRAMECLOCK_US=250` (fewer idle
+    wakeups on mobile cores while keeping `g_gcm_put_doorbell` instant wakes).
+  - **2-slot async batching + `VK_DESC_CACHE`** (`VK_DRAW_BATCH_ASYNC=1`):
+    split 64 MB UBO ring + age-2 deferred destruction now lets `VK_DESC_CACHE`
+    stay active with async batching (default on Windows; opt-in via `env.txt`
+    on Android for testing).
+
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the
   game only times out in `GcKernel::Present()` every 4 s (ch1e/ch1f, a

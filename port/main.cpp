@@ -33,8 +33,10 @@
 /* The lifter's generated header, which declares ppu_context and the function
  * table. It comes first: everything below is written against that struct. */
 #include <algorithm>
+#ifndef _WIN32
 #include <pthread.h>
 #include <time.h>
+#endif
 #include "ppu_recomp.h"
 
 /* The Win32 names -- Sleep, GetTickCount64, CreateThread, InterlockedIncrement,
@@ -83,6 +85,9 @@ uint32_t ppu_load_elf(const char* path);      /* ELF -> guest RAM, returns entry
 extern "C" void hs_apply_aspect(void);       /* aspect.cpp: PS3_ASPECT (hor+, vert+) */
 #if defined(__APPLE__)
 extern "C" int  rsx_metal_screen_px(unsigned* w, unsigned* h);   /* toolkit: PS3_ASPECT=auto */
+#elif defined(_WIN32)
+extern "C" int  hs_windows_screen_px(unsigned* w, unsigned* h);  /* hs_windows.cpp: PS3_ASPECT=auto */
+static int rsx_metal_screen_px(unsigned* w, unsigned* h) { return hs_windows_screen_px(w, h); }
 #else
 /* No Metal: the screen's shape comes from hs_android.cpp (PS3_ASPECT), not
  * from here. */
@@ -140,18 +145,48 @@ unsigned cellGcm_flip_request_count(void);
 /* ---------------------------------------------------------------------------
  * RSX present backend
  * -----------------------------------------------------------------------*/
-/* D3D12 on Windows, Metal on Apple, and the null backend's headless software
- * path anywhere else -- the same selection runtime/host/host_posix.c and the
- * toolkit's boot harness make. All three expose the same three entry points,
- * so the frame clock below is backend-agnostic. */
+/* Windows supports both Vulkan (default when built with PS3RECOMP_RSX_VULKAN,
+ * reusing the Vulkan backend) and D3D12 (selected via PS3_RENDERER=d3d12).
+ * Metal on Apple, Vulkan on Android, and the null backend anywhere else. */
 #if defined(_WIN32)
 extern "C" int  rsx_d3d12_backend_init(uint32_t w, uint32_t h, const char* title);
 extern "C" void rsx_d3d12_backend_present(void);
 extern "C" int  rsx_d3d12_backend_pump_messages(void);
-#  define rsx_backend_init    rsx_d3d12_backend_init
-#  define rsx_backend_present rsx_d3d12_backend_present
-#  define rsx_backend_pump    rsx_d3d12_backend_pump_messages
-#  define RSX_BACKEND_NAME    "D3D12"
+#  ifdef PS3RECOMP_RSX_VULKAN
+extern "C" int  rsx_vulkan_backend_init(uint32_t w, uint32_t h, const char* title);
+extern "C" void rsx_vulkan_backend_present(void);
+extern "C" int  rsx_vulkan_backend_pump_messages(void);
+static int win_use_vulkan(void)
+{
+    static int vk = -1;
+    if (vk < 0) {
+        const char* r = getenv("PS3_RENDERER");
+        vk = (r && (_stricmp(r, "d3d12") == 0 || _stricmp(r, "dx12") == 0)) ? 0 : 1;
+    }
+    return vk;
+}
+static int  rsx_backend_init(uint32_t w, uint32_t h, const char* title)
+{
+    return win_use_vulkan() ? rsx_vulkan_backend_init(w, h, title)
+                            : rsx_d3d12_backend_init(w, h, title);
+}
+static void rsx_backend_present(void)
+{
+    if (win_use_vulkan()) rsx_vulkan_backend_present();
+    else                  rsx_d3d12_backend_present();
+}
+static int  rsx_backend_pump(void)
+{
+    return win_use_vulkan() ? rsx_vulkan_backend_pump_messages()
+                            : rsx_d3d12_backend_pump_messages();
+}
+#    define RSX_BACKEND_NAME (win_use_vulkan() ? "Vulkan" : "D3D12")
+#  else
+#    define rsx_backend_init    rsx_d3d12_backend_init
+#    define rsx_backend_present rsx_d3d12_backend_present
+#    define rsx_backend_pump    rsx_d3d12_backend_pump_messages
+#    define RSX_BACKEND_NAME    "D3D12"
+#  endif
 #elif defined(__APPLE__)
 extern "C" int  rsx_metal_backend_init(uint32_t w, uint32_t h, const char* title);
 extern "C" void rsx_metal_backend_present(void);
@@ -219,9 +254,18 @@ extern "C" unsigned ppu_boot_frames_presented(void)
  * 16.683 ms vblank or to see a frame that came 3 ms late. */
 static unsigned long long mono_us(void)
 {
+#ifdef _WIN32
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER c;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&c);
+    return (unsigned long long)(c.QuadPart / freq.QuadPart) * 1000000ull +
+           (unsigned long long)(c.QuadPart % freq.QuadPart) * 1000000ull / (unsigned long long)freq.QuadPart;
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)ts.tv_nsec / 1000u;
+#endif
 }
 
 /* RSX_PACE_LOG=<seconds>: frame pacing, which an average frame rate hides. Each line
@@ -288,6 +332,36 @@ static void present_guest_frame(void)
  * of up to a pass later. Everything still runs on this thread. */
 /* Weak: the r8 toolkit rings it from SPU stores of `put`; upstream v0.19 has
  * no doorbell, and then the clock just keeps its fixed cadence. */
+#ifdef _WIN32
+extern "C" void (*g_gcm_put_doorbell)(void);
+static SRWLOCK            s_db_mtx = SRWLOCK_INIT;
+static CONDITION_VARIABLE s_db_cv  = CONDITION_VARIABLE_INIT;
+static int s_db_rung = 0;
+static void put_doorbell(void)
+{
+    AcquireSRWLockExclusive(&s_db_mtx);
+    s_db_rung = 1;
+    WakeConditionVariable(&s_db_cv);
+    ReleaseSRWLockExclusive(&s_db_mtx);
+}
+static void frame_clock_wait(int us)
+{
+    AcquireSRWLockExclusive(&s_db_mtx);
+    if (!s_db_rung) {
+        if (us >= 1000) {
+            SleepConditionVariableSRW(&s_db_cv, &s_db_mtx, (DWORD)((us + 999) / 1000), 0);
+        } else {
+            /* Sub-ms FIFO poll on Windows: SleepConditionVariableSRW has 1 ms
+             * granularity, so yield briefly when ringing has not arrived yet. */
+            ReleaseSRWLockExclusive(&s_db_mtx);
+            SwitchToThread();
+            AcquireSRWLockExclusive(&s_db_mtx);
+        }
+    }
+    s_db_rung = 0;
+    ReleaseSRWLockExclusive(&s_db_mtx);
+}
+#else
 extern "C" { __attribute__((weak)) void (*g_gcm_put_doorbell)(void) = nullptr; }
 static pthread_mutex_t s_db_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  s_db_cv  = PTHREAD_COND_INITIALIZER;
@@ -313,6 +387,7 @@ static void frame_clock_wait(int us)
     s_db_rung = 0;
     pthread_mutex_unlock(&s_db_mtx);
 }
+#endif
 
 static DWORD WINAPI frame_clock(LPVOID)
 {
@@ -549,6 +624,28 @@ static void harness_guest_caller(uint32_t opd, uint64_t a0, uint64_t a1,
     ppu_guest_call(opd, a0, a1, a2, a3, a4, a5, a6, a7);
 }
 
+/* Portable env helpers: Windows has _putenv_s instead of POSIX setenv/unsetenv. */
+static void hs_setenv(const char* name, const char* val, int overwrite)
+{
+#ifdef _WIN32
+    if (!overwrite) {
+        const char* cur = getenv(name);
+        if (cur && *cur) return;
+    }
+    _putenv_s(name, val ? val : "");
+#else
+    setenv(name, val, overwrite);
+#endif
+}
+static void hs_unsetenv(const char* name)
+{
+#ifdef _WIN32
+    _putenv_s(name, "");
+#else
+    unsetenv(name);
+#endif
+}
+
 /* Heavenly Sword's choices among the toolkit's env-gated behaviours. Set
  * before anything reads them; an explicit value in the environment still
  * wins. Only switches that make the emulation more faithful in general are on
@@ -559,22 +656,22 @@ static void hs_defaults(void)
 {
     /* PS3_MMAPPER_TRACK    real map/unmap/free bookkeeping in the memory
      *     mapper, instead of a cursor that only moves forward. */
-    setenv("PS3_MMAPPER_TRACK", "1", 0);
+    hs_setenv("PS3_MMAPPER_TRACK", "1", 0);
     /* SPU_INTERP_UNLIFTED  SPU code with no lifted body (overlays, code
      *     loaded at run time) is interpreted rather than ending the job. */
-    setenv("SPU_INTERP_UNLIFTED", "1", 0);
+    hs_setenv("SPU_INTERP_UNLIFTED", "1", 0);
     /* SAVEDATA_CBRESULT_STRICT  answer a save callback's ERR_NODATA the way
      *     the firmware does (ERROR_CBRESULT), so a first save gets created. */
-    setenv("SAVEDATA_CBRESULT_STRICT", "1", 0);
+    hs_setenv("SAVEDATA_CBRESULT_STRICT", "1", 0);
     /* GCM_ENGINE_3D_SUBCH  only subchannel-0 (NV4097) methods reach the draw
      *     engine's 3D register file; 2D blits on other subchannels cannot
      *     clobber its state. */
-    setenv("GCM_ENGINE_3D_SUBCH", "1", 0);
+    hs_setenv("GCM_ENGINE_3D_SUBCH", "1", 0);
     /* PS3_LANG  the console language the title is told. The toolkit follows
      *     the host's UI language; this disc has English, French, German,
      *     Spanish and Italian only, and told Portuguese it showed German.
      *     English unless the environment says otherwise (PS3_LANG=fr...). */
-    setenv("PS3_LANG", "en", 0);
+    hs_setenv("PS3_LANG", "en", 0);
     /* PS3_MEM_TRUTH  sys_memory_get_user_memory_size answers the console's
      *     numbers (total 208 MB less containers, avail less the ELF's
      *     PT_LOAD footprint and the default pool's charges) instead of the
@@ -583,13 +680,13 @@ static void hs_defaults(void)
      *     heap came out 137 MB instead of the console's 180 MB, and the
      *     small-object arenas exhausted during the ch0 load (black screen
      *     after the prologue's first battle). */
-    setenv("PS3_MEM_TRUTH", "1", 0);
+    hs_setenv("PS3_MEM_TRUTH", "1", 0);
     /* PS3_ASPECT_HUD_AFTER  under PS3_ASPECT (ultrawide), the draws after the
      *     game's final composite into the display buffer (FP ac2a6b7cf0fa8b68,
      *     found with PS3RECOMP_ENG_HUDLOG in the fort battle, 2026-12-04) are
      *     its HUD and keep 16:9 in the middle. Read only when PS3_ASPECT asks
      *     for something wider. */
-    setenv("PS3_ASPECT_HUD_AFTER", "ac2a6b7cf0fa8b68", 0);
+    hs_setenv("PS3_ASPECT_HUD_AFTER", "ac2a6b7cf0fa8b68", 0);
     /* PS3_RES_SCALE_SMALL=native  targets up to half the display (640x360)
      *     stay at the guest's size under PS3_RES_SCALE, their draws reading
      *     WPOS undivided. The exposure's luminance chain (64x64 down to the
@@ -598,7 +695,7 @@ static void hs_defaults(void)
      *     luminance 5-10 against 76-80 at 1 and 2). With it, 1.5 matches 1;
      *     2 and 3 unchanged (2026-12-07, sf15/sf2/sf3 probes). Read only when
      *     the scale is not 1. */
-    setenv("PS3_RES_SCALE_SMALL", "native", 0);
+    hs_setenv("PS3_RES_SCALE_SMALL", "native", 0);
     /* PS3_RES_SCALE_BIG=fit  a target larger than the display (the title's
      *     2560x1440 scene, its own 2x2 supersample of 720p) is scaled only
      *     as far as the scaled display, not by the whole scale. At 3 the
@@ -607,7 +704,7 @@ static void hs_defaults(void)
      *     shadow atlas, sampled with normalized coordinates, follows. The
      *     extra supersample above the display is what it gives up.
      *     (2026-12-07, bigexp/fitexp/fs3fit probes.) */
-    setenv("PS3_RES_SCALE_BIG", "fit", 0);
+    hs_setenv("PS3_RES_SCALE_BIG", "fit", 0);
     /* PS3RECOMP_SPURS_WORKER_WAKE=1  a SPURS dispatch wakes the policy-module
      *     worker it filled, not the coordinator and all six workers, which
      *     then queued for the same lock (upstream fcfc3054). The main thread
@@ -617,27 +714,27 @@ static void hs_defaults(void)
      *     order, frames over 33 ms 132 -> 16 and 384 -> 170; New Game to
      *     chapter 1 with it held 58.7-59.4 flips/s, no job-manager stall
      *     (2026-12-07, engruns4/engruns5). */
-    setenv("PS3RECOMP_SPURS_WORKER_WAKE", "1", 0);
+    hs_setenv("PS3RECOMP_SPURS_WORKER_WAKE", "1", 0);
     /* GCM_WAITFLIP_PPU=2  cellGcmSetWaitFlip lets the PPU run one frame ahead
      *     (still at most one frame per vblank), as on the console, where the
      *     wait is a command for the RSX and not a stall of the PPU. Waiting
      *     for its own frame's present cost about 16 ms of each chapter 1
      *     frame; the title paces itself with its fence on the reference
      *     register. Menus and cinematics stay at its 30, the logos at 60. */
-    setenv("GCM_WAITFLIP_PPU", "2", 0);
+    hs_setenv("GCM_WAITFLIP_PPU", "2", 0);
     /* SPU_MFC_LOOKUP_CACHE=1  each SPU thread remembers its MFC engine
      *     instead of taking the shared registry lock and walking the engine
      *     list on every channel access. Havok's SPU tasks (about 12 a frame,
      *     six to nine at once) spent over half their time in that rwlock in
      *     chapter 1. */
-    setenv("SPU_MFC_LOOKUP_CACHE", "1", 0);
+    hs_setenv("SPU_MFC_LOOKUP_CACHE", "1", 0);
     /* Real worker QoS on macOS: clean same-save runs reached 58.54-59.63
      * rendered FPS without >50ms stalls (C1:55.37FPS). Override with 0 to
      * compare the original policy; no schedparam opt-out in the QoS path. */
-    setenv("PS3RECOMP_WORKER_QOS", "2", 0);
+    hs_setenv("PS3RECOMP_WORKER_QOS", "2", 0);
     /* Poll the command FIFO more promptly without changing the independent
      * 59.94Hz vblank. C6:59.47FPS over210s; 1000 restores the old idle wait. */
-    setenv("PS3_FRAMECLOCK_US", "100", 0);
+    hs_setenv("PS3_FRAMECLOCK_US", "100", 0);
     /* PS3RECOMP_RSX_PRESENT_THREAD=1  the present (the post filters, the copy
      *     to the drawable, and in a headless run the wait for the GPU) moves
      *     off the thread that walks the FIFO. That thread drained the RSX
@@ -645,14 +742,19 @@ static void hs_defaults(void)
      *     chapter 1 frame, 90% busy at 45 fps. With the present on its own
      *     thread the fight reaches 60 at its start and 47-52 at its heaviest,
      *     no frame dropped. */
-    setenv("PS3RECOMP_RSX_PRESENT_THREAD", "1", 0);
+    hs_setenv("PS3RECOMP_RSX_PRESENT_THREAD", "1", 0);
     /* SPU_FLOAT_RZ=1  lifted SPU code runs with the FPCR at round toward zero
      *     and flush to zero, the SPU's own single-precision mode, so the float
      *     helpers are the native NEON instructions instead of the exact
      *     software forms. The WWS jobs' hot loops (a spring solver: frsqest,
      *     fi, fma) and Havok's are float code: the chapter 1 fight went from
      *     47-52 to 51-56 fps at its heaviest, the picture unchanged. */
-    setenv("SPU_FLOAT_RZ", "1", 0);
+    hs_setenv("SPU_FLOAT_RZ", "1", 0);
+    /* SPU_LOCKLINE_FUTEX=1  (Linux/Android; macOS ignores it) the lock-line
+     *     lock spins on plain loads and parks on a futex instead of looping
+     *     pthread_mutex_trylock and clock_gettime: on the tablet the SPU task
+     *     threads' GETLLAR/PUTLLC loops spent half their time in that loop. */
+    hs_setenv("SPU_LOCKLINE_FUTEX", "1", 0);
     /* PS3RECOMP_SPURS_READY_NOLOCK=1  cellSpursReadyCountStore stores the
      *     ready count under the lock-line lock only, as one atomic store on
      *     the console, instead of taking the SPURS instance and registry locks
@@ -665,8 +767,8 @@ static void hs_defaults(void)
      * Together the chapter 1 fight holds 57-60 fps at its heaviest (51-56
      *     before); the ready-count store fell to 0.08 ms a frame and is called
      *     a twentieth as often, as the jobs it polls for finish sooner. */
-    setenv("PS3RECOMP_SPURS_READY_NOLOCK", "1", 0);
-    setenv("PS3RECOMP_SPU_TASK_POOL", "1", 0);
+    hs_setenv("PS3RECOMP_SPURS_READY_NOLOCK", "1", 0);
+    hs_setenv("PS3RECOMP_SPU_TASK_POOL", "1", 0);
     /* PS3_ASPECT=auto (also unset)  fullscreen and borderless take the shape
      *     of the screen they fill: a MacBook's 3024x1964 panel (1.54:1) gets
      *     vert+ (the picture fills the height, the cameras see more above
@@ -685,10 +787,10 @@ static void hs_defaults(void)
             if (whole && !headless && rsx_metal_screen_px(&w, &h)) {
                 char b[32];
                 snprintf(b, sizeof b, "%u:%u", w, h);
-                setenv("PS3_ASPECT", b, 1);
+                hs_setenv("PS3_ASPECT", b, 1);
                 fprintf(stderr, "[hs] PS3_ASPECT=auto: %s, the screen's shape\n", b);
             } else {
-                unsetenv("PS3_ASPECT");
+                hs_unsetenv("PS3_ASPECT");
             }
         }
     }
@@ -701,12 +803,16 @@ static void hs_defaults(void)
 extern "C" int SDL_main(int argc, char** argv);
 void hs_android_setup(int* argc, char*** argv);
 #define main SDL_main
+#elif defined(_WIN32)
+void hs_windows_setup(int* argc, char*** argv);
 #endif
 
 int main(int argc, char** argv)
 {
 #ifdef __ANDROID__
     hs_android_setup(&argc, &argv);
+#elif defined(_WIN32)
+    hs_windows_setup(&argc, &argv);
 #endif
     hs_defaults();
 #ifdef __APPLE__
@@ -848,6 +954,29 @@ int main(int argc, char** argv)
         }
         pthread_attr_destroy(&attr);
         pthread_join(th, nullptr);
+        rc = ba.rc;
+    }
+#elif defined(_WIN32)
+    /* Windows defaults to a 1 MB main-thread stack; lifted PPU code recurses
+     * on the host stack as deep as the guest does. Reserve 256 MB (committed
+     * lazily as touched), matching macOS and Android. */
+    {
+        struct boot_args { uint32_t entry; uint32_t stack_top; int rc; };
+        static boot_args ba;
+        ba.entry = entry; ba.stack_top = STACK_TOP; ba.rc = 0;
+        auto body = [](LPVOID a) -> DWORD {
+            boot_args* b = (boot_args*)a;
+            b->rc = ppu_run(b->entry, b->stack_top);
+            return 0;
+        };
+        HANDLE th = CreateThread(NULL, 256u * 1024u * 1024u, body, &ba,
+                                 STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+        if (!th) {
+            fprintf(stderr, "[boot] could not start the guest thread (err %lu)\n", GetLastError());
+            return 1;
+        }
+        WaitForSingleObject(th, INFINITE);
+        CloseHandle(th);
         rc = ba.rc;
     }
 #else

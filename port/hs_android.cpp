@@ -591,6 +591,16 @@ void hs_android_setup(int* argc, char*** argv)
     set_default("PS3RECOMP_FULLSCREEN", "1");
     set_default("PS3RECOMP_VK_GUEST_PROGRAMS", "1");
     set_default("VK_DRAW_BATCH", "1");
+    set_default("VK_NARROW_BARRIERS", "1");
+    /* 1:1 720p swapchain by default on Android (override with 0 or 1080 in
+     * env.txt): lets Android's Hardware Composer/DPU scale 720p to the 2190+
+     * row tablet panel in display hardware at zero GPU cost (~8.3x fewer
+     * present-blit pixels than native 3504x2190 -> steadier 30 fps & thermals). */
+    set_default("PS3RECOMP_VK_SWAPCHAIN_MAX_H", "720");
+    /* 250 us idle poll (4000 Hz) instead of 100 us (10000 Hz): SPU put moves
+     * still wake immediately via g_gcm_put_doorbell, while cutting idle
+     * scheduler wakeups on mobile big cores. */
+    set_default("PS3_FRAMECLOCK_US", "250");
     /* No keyboard on a tablet: SDL controllers only. */
     set_default("PAD_NO_KEYBOARD", "1");
 

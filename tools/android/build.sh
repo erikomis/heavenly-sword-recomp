@@ -19,6 +19,7 @@
 #   BUILD_ALLOW_FULL=1  allow compiling every lifted chunk (a first build does)
 #   HS_LIFT_OPT=0    compile the plain lift instead of tools/lift_opt.py's copy
 #                    (cache/lift_opt/<title>); HS_LIFT_OPT_PASSES picks the passes
+#   HS_PGO_SCOPE=game|runtime  with HS_PGO=use: the profile for one side only
 #   HS_PGO=generate|use, HS_PGO_PROFILE=<.profdata>  profile-guided builds, set
 #                    at configure time (tools/android/pgo.sh drives them, each
 #                    in its own HS_ANDROID_BUILD directory)
@@ -120,7 +121,7 @@ if [ ! -f "$ABUILD/build.ninja" ] || [ "$1" = "--configure" ]; then
         -DPS3RECOMP_DIR="$PS3RECOMP_DIR" -DRECOMP_DIR="$HS_RECOMP" -DSPU_DIR="$SPU_DIR" \
         -DHS_SDL2_SOURCE="$SDL2" -DHS_GLSLANG_SOURCE="$GLSLANG" \
         -DPython3_EXECUTABLE="$PY" \
-        -DHS_PGO="${HS_PGO:-}" -DHS_PGO_PROFILE="${HS_PGO_PROFILE:-}" \
+        -DHS_PGO="${HS_PGO:-}" -DHS_PGO_PROFILE="${HS_PGO_PROFILE:-}" -DHS_PGO_SCOPE="${HS_PGO_SCOPE:-all}" \
         > "$HS_ROOT/cache/android-configure.log" 2>&1 \
         || { tail -30 "$HS_ROOT/cache/android-configure.log"; exit 1; }
     grep -E "SDL2:|Vulkan:|Shaders:|Lifted|WWS|HLE NID|fiber|Fiber" "$HS_ROOT/cache/android-configure.log"

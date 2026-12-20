@@ -212,6 +212,8 @@ if(ANDROID)
     # hop through the dynamic linker for the glue every guest access uses).
     target_link_options(${PROJECT_NAME} PRIVATE
         "-Wl,-z,max-page-size=16384" "-Wl,--gc-sections" "-Wl,-Bsymbolic-functions")
+elseif(WIN32)
+    add_executable(${PROJECT_NAME} ${HS_PORT_SOURCES} hs_windows.cpp)
 else()
     add_executable(${PROJECT_NAME} ${HS_PORT_SOURCES})
 endif()
@@ -228,7 +230,9 @@ if(SPU_SOURCES)
     set_source_files_properties(${SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
         COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
-    if(NOT MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if(MSVC)
+        set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "/O2")
+    else()
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     endif()
 endif()
@@ -277,27 +281,29 @@ endif()
 # ---------------------------------------------------------------------------
 # Compiler-specific flags
 # ---------------------------------------------------------------------------
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+if(MSVC)
+    target_compile_options(${PROJECT_NAME} PRIVATE
+        /W3 /wd4100 /wd4244 /wd4267
+        /Zc:__cplusplus         # report correct __cplusplus value
+        /experimental:c11atomics
+    )
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # clang-cl: pass the same wrapping and alias semantics as POSIX Clang.
+        target_compile_options(${PROJECT_NAME} PRIVATE
+            /clang:-fno-strict-aliasing
+            /clang:-fwrapv
+        )
+    endif()
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        _CRT_SECURE_NO_WARNINGS
+    )
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(${PROJECT_NAME} PRIVATE
         -Wall -Wextra -Wno-unused-parameter
         -fno-strict-aliasing
         # The lift spells PPC arithmetic as signed C arithmetic, which must wrap;
         # without this, clang exploits overflow UB (e.g. folds "x*x < 0" to false).
         -fwrapv
-    )
-elseif(MSVC)
-    target_compile_options(${PROJECT_NAME} PRIVATE
-        /W3 /wd4100 /wd4244 /wd4267
-        /Zc:__cplusplus         # report correct __cplusplus value
-        # ppu_recomp.h defines PPU_FENCE, the lowering of the guest's
-        # sync/lwsync/eieio/isync, and in C that is <stdatomic.h>. The lifter
-        # writes C++ by default, but --single-file writes ppu_recomp.c, and a
-        # port that took it would not compile without this. The runtime's own
-        # build already carries the same flag for the same reason.
-        /experimental:c11atomics
-    )
-    target_compile_definitions(${PROJECT_NAME} PRIVATE
-        _CRT_SECURE_NO_WARNINGS
     )
 endif()
 
@@ -308,11 +314,16 @@ endif()
 #     and at this volume they bury the diagnostics that matter.
 #   - no floating-point contraction. arm64 fuses a multiply and an add by
 #     default; a PPC fmadd is spelt as one where the lifter means one.
-#   - /bigobj on MSVC. A single lifted file routinely passes the 65,536-section
-#     limit of the default object format.
+#   - /bigobj on MSVC/clang-cl. A single lifted file routinely passes the
+#     65,536-section limit of the default COFF object format.
 if(MSVC)
-    set_source_files_properties(${RECOMP_SOURCES} PROPERTIES
-        COMPILE_OPTIONS "/w;/bigobj")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set_source_files_properties(${RECOMP_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "/w;/bigobj;/O2;/clang:-ffp-contract=off")
+    else()
+        set_source_files_properties(${RECOMP_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "/w;/bigobj;/O2")
+    endif()
 else()
     set_source_files_properties(${RECOMP_SOURCES} PROPERTIES
         COMPILE_OPTIONS "-w;-ffp-contract=off")
@@ -340,7 +351,9 @@ endif()
 
 # The glue every guest load, store and import goes through. Unoptimized, each one is
 # a call that costs every guest thread; per source, so the lifted chunks do not rebuild.
-if(NOT MSVC)
+if(MSVC)
+    set_property(SOURCE ${PS3RECOMP_SCAFFOLD} ${HLE_NID_TABLE} APPEND PROPERTY COMPILE_OPTIONS "/O2")
+else()
     set_property(SOURCE ${PS3RECOMP_SCAFFOLD} ${HLE_NID_TABLE} APPEND PROPERTY COMPILE_OPTIONS "-O2")
 endif()
 
@@ -357,6 +370,16 @@ if(ANDROID)
     target_compile_options(${PROJECT_NAME} PRIVATE ${HS_ANDROID_CPU})
     target_compile_options(ps3recomp_runtime PRIVATE ${HS_ANDROID_CPU})
     set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-g0")
+    # The NDK also puts -fstack-protector-strong and _FORTIFY_SOURCE=2 on
+    # every compile: a canary load and check in each of the lifted code's
+    # small functions that keeps a local by address, and checked string
+    # calls. The macOS build has neither; the inFAMOUS 2 port turns them off
+    # for its lifted code too. HS_ANDROID_SSP=ON keeps the NDK's defaults.
+    option(HS_ANDROID_SSP "Android: keep the NDK's stack protector and fortify" OFF)
+    if(NOT HS_ANDROID_SSP)
+        target_compile_options(${PROJECT_NAME} PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
+        target_compile_options(ps3recomp_runtime PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
+    endif()
 
     # Profile-guided optimization (tools/android/pgo.sh). The lifted code is
     # thousands of small functions with no hot spot of its own, so the
@@ -378,11 +401,20 @@ if(ANDROID)
         if(NOT EXISTS "${HS_PGO_PROFILE}")
             message(FATAL_ERROR "HS_PGO=use needs HS_PGO_PROFILE=<file.profdata> (${HS_PGO_PROFILE})")
         endif()
-        foreach(t ${PROJECT_NAME} ps3recomp_runtime)
+        # HS_PGO_SCOPE=game or runtime: the profile for one side only, to
+        # tell which side a profile-only failure comes from (docs/ANDROID.md).
+        set(HS_PGO_SCOPE "all" CACHE STRING "Android PGO=use on: all, game or runtime")
+        set(_pgo_targets ${PROJECT_NAME} ps3recomp_runtime)
+        if(HS_PGO_SCOPE STREQUAL "game")
+            set(_pgo_targets ${PROJECT_NAME})
+        elseif(HS_PGO_SCOPE STREQUAL "runtime")
+            set(_pgo_targets ps3recomp_runtime)
+        endif()
+        foreach(t ${_pgo_targets})
             target_compile_options(${t} PRIVATE "-fprofile-use=${HS_PGO_PROFILE}"
                 -Wno-profile-instr-out-of-date -Wno-profile-instr-unprofiled -Wno-profile-instr-missing)
         endforeach()
-        message(STATUS "PGO:             using ${HS_PGO_PROFILE}")
+        message(STATUS "PGO:             using ${HS_PGO_PROFILE} (${HS_PGO_SCOPE})")
     endif()
 endif()
 
