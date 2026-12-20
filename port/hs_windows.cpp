@@ -165,6 +165,9 @@ void hs_windows_setup(int* argc, char*** argv)
     win_set_default("PS3_TITLE", "Heavenly Sword");
     win_set_default("PS3_VERBOSE", "0");
     win_set_default("PS3_PAD_LIGHT", "D6AA46");
+    /* ITU-R BS.775 stereo fold-down + soft limiter prevents hard-clipping
+     * distortion on 7.1 battle mixes. */
+    win_set_default("PS3_AUDIO_DOWNMIX", "itu");
     if (win_exists(r + "/port/input.toml"))
         win_set_default("PS3_INPUT_MAP", r + "/port/input.toml");
     else if (win_exists(r + "/input.toml"))

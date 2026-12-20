@@ -1366,10 +1366,66 @@ index da9c5928..a5c7c025 100644
  static inline void ps3_thread_name(const char* fmt, ...) { (void)fmt; }
  #endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index a21adb80..be3122d4 100644
+index a21adb80..2aa8c828 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
-@@ -188,7 +188,34 @@ static int audio_backend_init(void)
+@@ -102,6 +102,9 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
+   #include <unistd.h>
+   #include <time.h>
+   #include <errno.h>   /* EINTR from clock_nanosleep */
++#if defined(__linux__)
++  #include <sys/prctl.h>
++#endif
+   typedef pthread_t thread_t;
+   typedef pthread_mutex_t mutex_t;
+   #define mutex_init(m)    pthread_mutex_init(m, NULL)
+@@ -167,6 +170,45 @@ static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
+  * Host audio output backend
+  * -----------------------------------------------------------------------*/
+ 
++/* The host output's level from the environment's values (NULL = unset):
++ * PS3_AUDIO_VOLUME=0..100, 100 and above or unset = 1.0 (untouched), 0 and
++ * below = silence; PS3_AUDIO_MUTE or PS3_MUTE set to a non-zero number =
++ * silence whatever the volume. */
++static float audio_gain_from(const char* volume, const char* mute, const char* mute2)
++{
++    float gain = 1.0f;
++    if (volume && *volume) {
++        const int pct = atoi(volume);
++        gain = pct <= 0 ? 0.0f : pct >= 100 ? 1.0f : (float)pct / 100.0f;
++    }
++    if ((mute && atoi(mute)) || (mute2 && atoi(mute2))) gain = 0.0f;
++    return gain;
++}
++
++/* PS3_AUDIO_MUTE=1 (or PS3_MUTE=1): silence at the device, nothing else changes
++ * -- the title still has a working cellAudio, paced as before. PS3_AUDIO_VOLUME=
++ * 0..100: the host output's level, applied to what is queued. Read once. */
++static volatile float s_host_gain = -1.0f;
++static volatile int   s_host_volume = 100;
++static float audio_host_gain(void)
++{
++    float gain = s_host_gain;
++    if (gain < 0.0f) {
++        gain = audio_gain_from(getenv("PS3_AUDIO_VOLUME"), getenv("PS3_AUDIO_MUTE"),
++                               getenv("PS3_MUTE"));
++        s_host_volume = (int)(gain * 100.0f + 0.5f);
++        s_host_gain = gain;
++    }
++    return gain;
++}
++int cellAudio_host_volume(void) { audio_host_gain(); return s_host_volume; }
++void cellAudio_host_set_volume(int pct)
++{
++    pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
++    s_host_volume = pct;
++    s_host_gain = (float)pct / 100.0f;
++}
++
+ #if AUDIO_BACKEND_SDL2
+ 
+ static SDL_AudioDeviceID s_sdl_audio_dev = 0;
+@@ -188,7 +230,34 @@ static int audio_backend_init(void)
      want.samples  = CELL_AUDIO_BLOCK_SAMPLES;
      want.callback = NULL; /* We'll use SDL_QueueAudio */
  
@@ -1405,52 +1461,8 @@ index a21adb80..be3122d4 100644
      if (s_sdl_audio_dev == 0) {
          printf("[cellAudio] SDL_OpenAudioDevice failed: %s\n", SDL_GetError());
          return -1;
-@@ -206,11 +233,64 @@ static void audio_backend_shutdown(void)
-     }
- }
+@@ -208,9 +277,20 @@ static void audio_backend_shutdown(void)
  
-+/* The host output's level from the environment's values (NULL = unset):
-+ * PS3_AUDIO_VOLUME=0..100, 100 and above or unset = 1.0 (untouched), 0 and
-+ * below = silence; PS3_AUDIO_MUTE or PS3_MUTE set to a non-zero number =
-+ * silence whatever the volume. */
-+static float audio_gain_from(const char* volume, const char* mute, const char* mute2)
-+{
-+    float gain = 1.0f;
-+    if (volume && *volume) {
-+        const int pct = atoi(volume);
-+        gain = pct <= 0 ? 0.0f : pct >= 100 ? 1.0f : (float)pct / 100.0f;
-+    }
-+    if ((mute && atoi(mute)) || (mute2 && atoi(mute2))) gain = 0.0f;
-+    return gain;
-+}
-+
-+/* PS3_AUDIO_MUTE=1 (or PS3_MUTE=1): silence at the device, nothing else changes
-+ * -- the title still has a working cellAudio, paced as before. PS3_AUDIO_VOLUME=
-+ * 0..100: the host output's level, applied to what is queued. Read once. */
-+/* The in-game menu (libs/video/ps3_overlay.mm) changes the volume live:
-+ * s_host_gain < 0 until the variables are read. A mute from the environment
-+ * reads as volume 0 there. */
-+static volatile float s_host_gain = -1.0f;
-+static volatile int   s_host_volume = 100;
-+static float audio_host_gain(void)
-+{
-+    float gain = s_host_gain;
-+    if (gain < 0.0f) {
-+        gain = audio_gain_from(getenv("PS3_AUDIO_VOLUME"), getenv("PS3_AUDIO_MUTE"),
-+                               getenv("PS3_MUTE"));
-+        s_host_volume = (int)(gain * 100.0f + 0.5f);
-+        s_host_gain = gain;
-+    }
-+    return gain;
-+}
-+int cellAudio_host_volume(void) { audio_host_gain(); return s_host_volume; }
-+void cellAudio_host_set_volume(int pct)
-+{
-+    pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
-+    s_host_volume = pct;
-+    s_host_gain = (float)pct / 100.0f;
-+}
-+
  static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
  {
 -    if (s_sdl_audio_dev) {
@@ -1471,7 +1483,35 @@ index a21adb80..be3122d4 100644
      }
  }
  
-@@ -518,6 +598,20 @@ static void audio_mix_one_block(void)
+@@ -382,15 +462,18 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
+     BYTE* buf = NULL;
+     HRESULT hr = s_wasapi_render->lpVtbl->GetBuffer(s_wasapi_render, num_samples, &buf);
+     if (SUCCEEDED(hr) && buf) {
+-        /* PS3_MUTE=1: silence at the device, nothing else changes -- the
+-         * title still gets a working cellAudio and the device still paces
+-         * it, unlike PS3_NO_AUDIO, which sends the title down its no-audio
+-         * path. For unattended runs. */
+-        static int mute = -1;
+-        if (mute < 0) mute = getenv("PS3_MUTE") ? 1 : 0;
+-        memcpy(buf, stereo_samples, num_samples * 2 * sizeof(float));
+-        s_wasapi_render->lpVtbl->ReleaseBuffer(s_wasapi_render, num_samples,
+-                                               mute ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
++        const float gain = audio_host_gain();
++        if (gain == 0.0f) {
++            s_wasapi_render->lpVtbl->ReleaseBuffer(s_wasapi_render, num_samples,
++                                                   AUDCLNT_BUFFERFLAGS_SILENT);
++        } else if (gain == 1.0f) {
++            memcpy(buf, stereo_samples, num_samples * 2 * sizeof(float));
++            s_wasapi_render->lpVtbl->ReleaseBuffer(s_wasapi_render, num_samples, 0);
++        } else {
++            float* dst = (float*)buf;
++            for (u32 i = 0; i < num_samples * 2; i++) dst[i] = stereo_samples[i] * gain;
++            s_wasapi_render->lpVtbl->ReleaseBuffer(s_wasapi_render, num_samples, 0);
++        }
+     }
+ }
+ 
+@@ -518,6 +601,20 @@ static void audio_mix_one_block(void)
                  left = right = ld_be_f32(&src[s]) * level;
              }
  
@@ -1492,7 +1532,7 @@ index a21adb80..be3122d4 100644
              /* If 7.1, mix center and other channels into stereo */
              if (nch == 8) {
                  float center = ld_be_f32(&src[s * 8 + 2]) * level * 0.707f;
-@@ -533,6 +627,24 @@ static void audio_mix_one_block(void)
+@@ -533,6 +630,24 @@ static void audio_mix_one_block(void)
              s_mix_buffer[s * 2 + 0] += left;
              s_mix_buffer[s * 2 + 1] += right;
          }
@@ -1517,7 +1557,7 @@ index a21adb80..be3122d4 100644
  
          /* Firmware clears a ring-buffer block after consuming it. Besides
           * preventing stale PCM from replaying when a producer stalls, the
-@@ -549,6 +661,14 @@ static void audio_mix_one_block(void)
+@@ -549,6 +664,14 @@ static void audio_mix_one_block(void)
  
      mutex_unlock(&s_audio_mutex);
  
@@ -1532,6 +1572,56 @@ index a21adb80..be3122d4 100644
      /* Clip to [-1.0, 1.0] */
      for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
          if (s_mix_buffer[i] > 1.0f) s_mix_buffer[i] = 1.0f;
+@@ -683,8 +806,32 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+ static void* audio_mix_thread_func(void* arg)
+ {
+     (void)arg;
++    ps3_thread_name("audio mix");
++#if defined(__linux__)
++    /* Keep timer slack tight so 5.33 ms audio periods wake on time even under
++     * heavy CPU load on Android/Linux. */
++    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
++#endif
+     printf("[cellAudio] Mixing thread started\n");
+ 
++    /* AUDIO_ELASTIC=<blocks>: extra queue slack (in 5.33 ms blocks) for hosts
++     * whose audio backend pulls larger bursts (e.g. Android AAudio with
++     * AUDIO_ELASTIC=16 keeps ~8-16 blocks queued so scheduler jitter does not
++     * cause audible crackles/dropouts). 0 or unset keeps the default 2..6. */
++    u32 elastic_lo = AUDIO_PACE_QUEUE_LO_BLOCKS;
++    u32 elastic_hi = AUDIO_PACE_QUEUE_HI_BLOCKS;
++    {
++        const char* e = getenv("AUDIO_ELASTIC");
++        const int eb = e && *e ? atoi(e) : 0;
++        if (eb > (int)AUDIO_PACE_QUEUE_HI_BLOCKS && eb <= 64) {
++            elastic_hi = (u32)eb;
++            elastic_lo = (u32)(eb / 2);
++            if (elastic_lo < AUDIO_PACE_QUEUE_LO_BLOCKS) elastic_lo = AUDIO_PACE_QUEUE_LO_BLOCKS;
++            printf("[cellAudio] AUDIO_ELASTIC=%d: queue window %u..%u blocks (%.0f..%.0f ms)\n",
++                   eb, elastic_lo, elastic_hi, elastic_lo * 5.333, elastic_hi * 5.333);
++        }
++    }
++
+     /* One block per guest audio period on the monotonic clock, the device's
+      * queue only guarding against the drift between its clock and ours
+      * (audio_pace.h). A fixed sleep after each block left the rate to the
+@@ -710,7 +857,15 @@ static void* audio_mix_thread_func(void* arg)
+         const u32 queued_blocks = has_device
+             ? audio_backend_queued_samples() / CELL_AUDIO_BLOCK_SAMPLES : 0;
+ 
+-        const audio_pace_decision dec = audio_pace_decide(&pacer, now_ns, queued_blocks, has_device != 0);
++        /* Map queued_blocks into audio_pace_decide's [LO..HI] window when
++         * AUDIO_ELASTIC widens it, preserving the exact pacing state machine. */
++        u32 eff_blocks = queued_blocks;
++        if (elastic_hi > AUDIO_PACE_QUEUE_HI_BLOCKS) {
++            if (queued_blocks < elastic_lo) eff_blocks = 0;
++            else if (queued_blocks >= elastic_hi) eff_blocks = AUDIO_PACE_QUEUE_HI_BLOCKS;
++            else eff_blocks = AUDIO_PACE_QUEUE_LO_BLOCKS;
++        }
++        const audio_pace_decision dec = audio_pace_decide(&pacer, now_ns, eff_blocks, has_device != 0);
+ 
+         if (dec.action == AUDIO_PACE_ACTION_SLEEP) {
+ #if defined(__linux__)
 diff --git a/libs/audio/tests/test_audio_volume.c b/libs/audio/tests/test_audio_volume.c
 new file mode 100644
 index 00000000..ab2a2383
@@ -8363,7 +8453,7 @@ index 00000000..b53d83cf
 +
 +#endif /* PS3RECOMP_PS3_OVERLAY_SETTINGS_H */
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index f8a97a62..6322f035 100644
+index f8a97a62..65edb79f 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
 @@ -17,6 +17,16 @@
@@ -8588,6 +8678,15 @@ index f8a97a62..6322f035 100644
      rs->rt_fp16 = sf.color_format == RSX_SURFACE_FMT_F_W16Z16Y16X16;
      rs->blend_enable = rsx_dsp_reg(rsx, M_BLEND_ENABLE) & 1;
      const u32 sfac = rsx_dsp_reg(rsx, M_BLEND_SFACTOR);
+@@ -1344,7 +1531,7 @@ static u32 eng_zdepth_as_color(u32 slot, const rsx_dsp_texture* t)
+         const u32 tex = g.be->depth_as_color(g.be->user, z->handle, t->width, t->height,
+                                              base_fmt);
+         if (!tex) return 0;
+-        if (z->conv) g.be->texture_release(g.be->user, z->conv);
++        if (z->conv && z->conv != tex) g.be->texture_release(g.be->user, z->conv);
+         z->conv = tex;
+         z->conv_w = t->width; z->conv_h = t->height; z->conv_fmt = base_fmt;
+         z->conv_serial = z->depth_serial;
 @@ -1443,15 +1630,28 @@ static u64 eng_texture_content_hash(u32 location, u32 offset, u32 span,
      if (rsx_tiling_active()) rsx_tiling_footprint(location, offset, span, &offset, &span);
      const u8* src = span ? eng_guest_ptr(NULL, location, offset, span) : NULL;
@@ -14846,7 +14945,7 @@ index cc7502f7..926572e3 100644
  #define CLOCK_REALTIME 0
  #endif
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index 6f325854..16d193cc 100644
+index 6f325854..28d19ed0 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -53,6 +53,7 @@
@@ -17285,47 +17384,26 @@ index 6f325854..16d193cc 100644
  }
  static void vk_eng_bind_textures(void* user, const u32* textures,
                                   const rsx_be_sampler_desc* samplers, u32 mask)
-@@ -4087,15 +5436,37 @@ static void vk_eng_bind_vertex_textures(void* user, const u32* textures,
-     (void)user; (void)textures; (void)samplers;
-     if (mask && !(s_e2.warned & 8u)) { VK_LOG("engine: vertex textures not supported yet\n"); s_e2.warned |= 8u; }
- }
-+/* Per-target scale for viewport/scissor: respects PS3_RES_SCALE_SMALL and
-+ * PS3_RES_SCALE_BIG by reading the bound target's actual (w/lw, h/lh). */
-+static void vk_eng_bound_scale(float* sx, float* sy)
-+{
-+    if (!s_rs_on) { *sx = 1.0f; *sy = 1.0f; return; }
-+    const vk_eng_obj* t = s_eng_bound.nrt ? vk_eng_get(s_eng_bound.rt[0], VK_ENG_COLOR) : NULL;
-+    if (!t && s_eng_bound.depth) t = vk_eng_get(s_eng_bound.depth, VK_ENG_DEPTH);
-+    if (t && t->lw && t->lh) {
-+        *sx = (float)t->w / (float)t->lw;
-+        *sy = (float)t->h / (float)t->lh;
-+    } else {
-+        *sx = s_rs; *sy = s_rs;
-+    }
-+}
+@@ -4090,12 +5439,16 @@ static void vk_eng_bind_vertex_textures(void* user, const u32* textures,
  static void vk_eng_set_viewport(void* user, float x, float y, float w, float h)
  {
      (void)user;
 -    s_e2.vp[0] = x; s_e2.vp[1] = y; s_e2.vp[2] = w; s_e2.vp[3] = h; s_e2.have_vp = 1;
-+    float sx, sy;
-+    vk_eng_bound_scale(&sx, &sy);
-+    s_e2.vp[0] = x * sx; s_e2.vp[1] = y * sy; s_e2.vp[2] = w * sx; s_e2.vp[3] = h * sy;
++    /* Keep guest coordinates and apply the bound target's actual scale in
++     * vk_eng_draw(), so calling set_viewport before bind_targets stays exact. */
++    s_e2.vp[0] = x; s_e2.vp[1] = y; s_e2.vp[2] = w; s_e2.vp[3] = h;
 +    s_e2.have_vp = 1;
  }
  static void vk_eng_set_scissor(void* user, u32 x, u32 y, u32 w, u32 h)
  {
      (void)user;
 -    s_e2.sc[0] = x; s_e2.sc[1] = y; s_e2.sc[2] = w; s_e2.sc[3] = h; s_e2.have_sc = 1;
-+    float sx, sy;
-+    vk_eng_bound_scale(&sx, &sy);
-+    s_e2.sc[0] = (u32)((float)x * sx + 0.5f); s_e2.sc[1] = (u32)((float)y * sy + 0.5f);
-+    s_e2.sc[2] = (u32)((float)(x + w) * sx + 0.5f) - s_e2.sc[0];
-+    s_e2.sc[3] = (u32)((float)(y + h) * sy + 0.5f) - s_e2.sc[1];
++    s_e2.sc[0] = x; s_e2.sc[1] = y; s_e2.sc[2] = w; s_e2.sc[3] = h;
 +    s_e2.have_sc = 1;
  }
  static void vk_eng_set_stencil_ref(void* user, u32 ref) { (void)user; s_e2.stencil_ref = ref; }
  static void vk_eng_set_blend_color(void* user, const float rgba[4])
-@@ -4139,7 +5510,10 @@ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, V
+@@ -4139,7 +5492,10 @@ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, V
      key[RSX_BE_MAX_COLOR_TARGETS] = dkey;
      for (u32 i = 0; i < s_e2.fb_count; i++)
          if (!memcmp(s_e2.fb[i].key, key, sizeof key)) return s_e2.fb[i].fb;
@@ -17337,7 +17415,7 @@ index 6f325854..16d193cc 100644
      VkImageView views[RSX_BE_MAX_COLOR_TARGETS + 1];
      for (u32 i = 0; i < n; i++) views[i] = s_eobj[rt[i]].im.view;
      views[n] = dview;
-@@ -4155,25 +5529,187 @@ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, V
+@@ -4155,25 +5511,187 @@ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, V
  
  /* Depth when the draw names no zeta: one scratch image, grown as needed and
   * cleared to the far plane when (re)created. Key 0xFFFFFFFF in the cache. */
@@ -17529,7 +17607,7 @@ index 6f325854..16d193cc 100644
  static int vk_eng_ensure_indices(VkDeviceSize bytes)
  {
      if (s_e2.indices.buf && s_e2.indices.size >= bytes) return 0;
-@@ -4186,6 +5722,33 @@ static int vk_eng_ensure_indices(VkDeviceSize bytes)
+@@ -4186,6 +5704,33 @@ static int vk_eng_ensure_indices(VkDeviceSize bytes)
  
  /* rsx_be_sampler_desc is the registers decoded the D3D12 way; the wrap codes
   * stay the guest's 1..8, which vk_gcm_wrap already translates. */
@@ -17563,7 +17641,7 @@ index 6f325854..16d193cc 100644
  static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
  {
      u32 lo, hi;
-@@ -4193,11 +5756,30 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
+@@ -4193,11 +5738,30 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
      const u64 key = (u64)d->min_linear | ((u64)d->mag_linear << 1) | ((u64)d->mip_linear << 2)
                    | ((u64)d->mip_present << 3) | ((u64)(d->wrap_s & 0xF) << 4)
                    | ((u64)(d->wrap_t & 0xF) << 8) | ((u64)(d->wrap_r & 0xF) << 12)
@@ -17597,7 +17675,7 @@ index 6f325854..16d193cc 100644
      VkSamplerCreateInfo sci = {
          .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
          .magFilter = d->mag_linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
-@@ -4207,10 +5789,30 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
+@@ -4207,10 +5771,30 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
          .addressModeW = vk_gcm_wrap(d->wrap_r),
          .minLod = min_lod, .maxLod = max_lod,
          .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK };
@@ -17629,7 +17707,7 @@ index 6f325854..16d193cc 100644
      return smp;
  }
  
-@@ -4279,17 +5881,289 @@ static VkImageView vk_eng_dummy_2d_view(void)
+@@ -4279,17 +5863,289 @@ static VkImageView vk_eng_dummy_2d_view(void)
  #define VK_EB_UB_BYTES   (32u << 20)
  #define VK_EB_SB_BYTES   (64u << 20)   /* texture upload staging */
  #define VK_EB_MAX_SETS   1024u
@@ -17920,7 +17998,7 @@ index 6f325854..16d193cc 100644
  static int vk_eb_on(void)
  {
      if (s_eb.on >= 0) return s_eb.on;
-@@ -4303,35 +6177,180 @@ static int vk_eb_on(void)
+@@ -4303,35 +6159,180 @@ static int vk_eb_on(void)
      pvkGetPhysicalDeviceProperties(s_vk.phys, &p);
      s_eb.ub_align = p.limits.minUniformBufferOffsetAlignment ? p.limits.minUniformBufferOffsetAlignment : 256;
      VkDescriptorPoolSize ps[3] = {
@@ -18103,7 +18181,7 @@ index 6f325854..16d193cc 100644
      memset(&s_eb, 0, sizeof s_eb);
      s_eb.on = -1;
  }
-@@ -4370,15 +6389,60 @@ static int vk_eb_upload(VkImage img, VkBufferImageCopy* region, const void* src,
+@@ -4370,15 +6371,60 @@ static int vk_eb_upload(VkImage img, VkBufferImageCopy* region, const void* src,
      return 0;
  }
  
@@ -18167,7 +18245,7 @@ index 6f325854..16d193cc 100644
  }
  
  static VkDeviceSize vk_eb_take(VkDeviceSize* head, VkDeviceSize cap, VkDeviceSize bytes, VkDeviceSize align)
-@@ -4389,50 +6453,36 @@ static VkDeviceSize vk_eb_take(VkDeviceSize* head, VkDeviceSize cap, VkDeviceSiz
+@@ -4389,50 +6435,36 @@ static VkDeviceSize vk_eb_take(VkDeviceSize* head, VkDeviceSize cap, VkDeviceSiz
      return at;
  }
  
@@ -18234,7 +18312,7 @@ index 6f325854..16d193cc 100644
      w[n++] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set,
            .dstBinding = RSX_SPIRV_SAMPLER_BINDING, .descriptorCount = RSX_MAX_TEXTURES,
            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, .pImageInfo = si };
-@@ -4450,11 +6500,242 @@ static VkDescriptorSet vk_eng_write_descriptors_to(const vk_eng_pipe* P, VkDescr
+@@ -4450,11 +6482,242 @@ static VkDescriptorSet vk_eng_write_descriptors_to(const vk_eng_pipe* P, VkDescr
      return set;
  }
  
@@ -18478,7 +18556,7 @@ index 6f325854..16d193cc 100644
      if (topology < RSX_TOPOLOGY_POINTS || topology > RSX_TOPOLOGY_TRIANGLE_STRIP) return;
      vk_eng_pipe* P = &s_epipe[s_e2.pipeline - 1];
      if (!P->used || stride != P->stride) return;
-@@ -4475,20 +6756,52 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4475,20 +6738,52 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
      }
      const u32 w = rt0->w, h = rt0->h;
      vk_eng_obj* zo = vk_eng_get(s_eng_bound.depth, VK_ENG_DEPTH);
@@ -18534,7 +18612,7 @@ index 6f325854..16d193cc 100644
      const u32 vsb = s_e2.vs_bytes ? s_e2.vs_bytes : 16u, psb = s_e2.ps_bytes ? s_e2.ps_bytes : 16u;
      int batched = vk_eb_on() && vbytes <= VK_EB_VB_BYTES && ibytes <= VK_EB_IB_BYTES;
      /* The unbound-unit dummies are made on first use, which submits and may
-@@ -4496,29 +6809,50 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4496,29 +6791,50 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
      if (P->cube_mask && !vk_eng_dummy_cube_view()) return;
      if (!vk_eng_dummy_2d_view()) return;
      if (batched) {
@@ -18601,7 +18679,7 @@ index 6f325854..16d193cc 100644
              }
              if (tries || !s_eb_pending) { batched = 0; break; }
              vk_eng_flush();
-@@ -4526,17 +6860,16 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4526,17 +6842,16 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          if (batched && !set) batched = 0;
      }
      if (batched) {
@@ -18624,7 +18702,7 @@ index 6f325854..16d193cc 100644
          if (ibytes) {
              if (vk_eng_ensure_indices(ibytes)) return;
              memcpy(s_e2.indices.ptr, indices, (size_t)ibytes);
-@@ -4545,55 +6878,753 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4545,55 +6860,752 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          if (!vk_eng_ucpu()) return;
          memcpy(s_g.ubo.ptr, s_e2.ucpu, vsb);
          memcpy((u8*)s_g.ubo.ptr + s_g.ps_off, s_e2.ucpu + s_g.ps_off, psb);
@@ -18757,20 +18835,27 @@ index 6f325854..16d193cc 100644
 +    s_cs.draws++;
 +    if (!cs_ok || s_cs.pipe != pipe) (pvkCmdBindPipeline)(s_vk.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
 +    else s_cs.skip_pipe++;
++    const float vpsx = rt0->lw ? (float)rt0->w / (float)rt0->lw : 1.0f;
++    const float vpsy = rt0->lh ? (float)rt0->h / (float)rt0->lh : 1.0f;
      VkViewport vp = { 0.0f, 0.0f, (float)w, (float)h, 0.0f, 1.0f };
      if (s_e2.have_vp && s_e2.vp[2] > 0.0f && s_e2.vp[3] > 0.0f) {
-         vp.x = s_e2.vp[0]; vp.y = s_e2.vp[1]; vp.width = s_e2.vp[2]; vp.height = s_e2.vp[3];
+-        vp.x = s_e2.vp[0]; vp.y = s_e2.vp[1]; vp.width = s_e2.vp[2]; vp.height = s_e2.vp[3];
++        vp.x = s_e2.vp[0] * vpsx; vp.y = s_e2.vp[1] * vpsy;
++        vp.width = s_e2.vp[2] * vpsx; vp.height = s_e2.vp[3] * vpsy;
      }
 -    VkRect2D sc = { { 0, 0 }, { w, h } };
 +    VkRect2D sc = { { 0, 0 }, { fw, fh } };
      if (s_e2.have_sc) {                       /* clamped: Vulkan rejects negative or over-size */
 -        u32 x0 = s_e2.sc[0] < w ? s_e2.sc[0] : w, y0 = s_e2.sc[1] < h ? s_e2.sc[1] : h;
-+        u32 x0 = s_e2.sc[0] < fw ? s_e2.sc[0] : fw, y0 = s_e2.sc[1] < fh ? s_e2.sc[1] : fh;
-         u32 x1 = s_e2.sc[0] + s_e2.sc[2], y1 = s_e2.sc[1] + s_e2.sc[3];
+-        u32 x1 = s_e2.sc[0] + s_e2.sc[2], y1 = s_e2.sc[1] + s_e2.sc[3];
 -        if (x1 > w) x1 = w;
 -        if (y1 > h) y1 = h;
-+        if (x1 > fw) x1 = fw;
-+        if (y1 > fh) y1 = fh;
++        u32 sx0 = (u32)((float)s_e2.sc[0] * vpsx + 0.5f);
++        u32 sy0 = (u32)((float)s_e2.sc[1] * vpsy + 0.5f);
++        u32 sx1 = (u32)((float)(s_e2.sc[0] + s_e2.sc[2]) * vpsx + 0.5f);
++        u32 sy1 = (u32)((float)(s_e2.sc[1] + s_e2.sc[3]) * vpsy + 0.5f);
++        u32 x0 = sx0 < fw ? sx0 : fw, y0 = sy0 < fh ? sy0 : fh;
++        u32 x1 = sx1 > fw ? fw : sx1, y1 = sy1 > fh ? fh : sy1;
          sc.offset.x = (int32_t)x0; sc.offset.y = (int32_t)y0;
          sc.extent.width = x1 > x0 ? x1 - x0 : 0; sc.extent.height = y1 > y0 ? y1 - y0 : 0;
      }
@@ -18884,60 +18969,6 @@ index 6f325854..16d193cc 100644
 +    "    return float4((v >> 8) & 255u, v & 255u, 0u, v >> 16) / 255.0;\n"
 +    "}\n";
 +
-+static u32 vk_eng_depth_as_color(void* user, u32 depth, u32 w, u32 h, u32 rsx_fmt)
-+{
-+    vk_clr_resolve(depth);
-+    vk_eng_obj* z = vk_eng_get(depth, VK_ENG_DEPTH);
-+    if (rsx_fmt != RSX_TEX_FMT_A8R8G8B8 || !z || !z->depth_sample ||
-+        !w || !h || w > z->lw || h > z->lh)
-+        return 0;
-+    const rsx_be_format format = RSX_BE_FMT_R8G8B8A8;
-+    if (!s_e2.depth_color_pipeline) {
-+        static const char vs[] =
-+            "float4 main(float4 p : ATTR0) : SV_Position { return p; }\n";
-+        const rsx_be_render_state state = { .color_mask = 0x01010101u };
-+        const rsx_vertex_layout_plan layout = { .mask = 1, .stride = 16, .count = 1 };
-+        s_e2.depth_color_pipeline = vk_eng_pipeline_create(user, vs, s_vk_depth_argb,
-+                                                          &state, &layout, 16, format, 1);
-+        if (!s_e2.depth_color_pipeline) s_e2.depth_color_pipeline = UINT32_MAX;
-+    }
-+    if (s_e2.depth_color_pipeline == UINT32_MAX) return 0;
-+
-+    const vk_eng_obj* old = vk_eng_get(z->depth_color, VK_ENG_COLOR);
-+    const int reuse = old && old->lw == w && old->lh == h;
-+    const u32 target = reuse ? z->depth_color
-+                             : vk_eng_color_target_create(user, format, w, h, NULL, 0);
-+    if (!target) return 0;
-+
-+    /* The caller resolves textures before binding the guest draw, which
-+     * replaces these bindings. Sampling uses a depth-only view while the
-+     * conversion itself binds a separate scratch depth attachment. */
-+    static const float vertices[][4] = { {-1,-1,0,1}, {3,-1,0,1}, {-1,3,0,1} };
-+    const u32 textures[RSX_BE_MAX_TEXTURES] = { z->depth_sample };
-+    const rsx_be_sampler_desc samplers[RSX_BE_MAX_TEXTURES] = {0};
-+    vk_eng_bind_targets(user, &target, 1, 0);
-+    vk_eng_bind_pipeline(user, s_e2.depth_color_pipeline);
-+    vk_eng_bind_textures(user, textures, samplers, 1);
-+    vk_eng_set_viewport(user, 0, 0, (float)w, (float)h);
-+    vk_eng_set_scissor(user, 0, 0, w, h);
-+
-+    const u32 draws_before = s_g.draws;
-+    vk_eng_draw(user, RSX_TOPOLOGY_TRIANGLES, vertices, 3, 16, NULL, 0);
-+    if (s_g.draws == draws_before) {
-+        if (!reuse) vk_eng_release(user, target);
-+        return 0;
-+    }
-+    /* The depth owns its colour copy (depth_snapshot_rgba8's contract): an
-+     * older one of another size goes now, the last one with the depth. */
-+    if (!reuse && z->depth_color && vk_eng_get(z->depth_color, VK_ENG_COLOR))
-+        vk_eng_release(user, z->depth_color);
-+    z->depth_color = target;
-+    return target;
-+}
-+
-+/* The engine's bindings, kept across a draw the backend makes for itself:
-+ * Resistance's engine asks for these copies between binding a draw's state
-+ * and drawing it (the PES engine resolved them first). */
 +typedef struct {
 +    u32 rt[RSX_BE_MAX_COLOR_TARGETS], nrt, depth;
 +    u32 pipeline, tex[RSX_BE_MAX_TEXTURES], tex_mask;
@@ -18969,6 +19000,54 @@ index 6f325854..16d193cc 100644
 +    memcpy(s_e2.vp, s->vp, sizeof s->vp);
 +    memcpy(s_e2.sc, s->sc, sizeof s->sc);
 +    s_e2.have_vp = s->have_vp; s_e2.have_sc = s->have_sc;
++}
++
++static u32 vk_eng_depth_as_color(void* user, u32 depth, u32 w, u32 h, u32 rsx_fmt)
++{
++    vk_clr_resolve(depth);
++    vk_eng_obj* z = vk_eng_get(depth, VK_ENG_DEPTH);
++    if (rsx_fmt != RSX_TEX_FMT_A8R8G8B8 || !z || !z->depth_sample ||
++        !w || !h || w > z->lw || h > z->lh)
++        return 0;
++    const rsx_be_format format = RSX_BE_FMT_R8G8B8A8;
++    if (!s_e2.depth_color_pipeline) {
++        static const char vs[] =
++            "float4 main(float4 p : ATTR0) : SV_Position { return p; }\n";
++        const rsx_be_render_state state = { .color_mask = 0x01010101u };
++        const rsx_vertex_layout_plan layout = { .mask = 1, .stride = 16, .count = 1 };
++        s_e2.depth_color_pipeline = vk_eng_pipeline_create(user, vs, s_vk_depth_argb,
++                                                          &state, &layout, 16, format, 1);
++        if (!s_e2.depth_color_pipeline) s_e2.depth_color_pipeline = UINT32_MAX;
++    }
++    if (s_e2.depth_color_pipeline == UINT32_MAX) return 0;
++
++    const vk_eng_obj* old = vk_eng_get(z->depth_color, VK_ENG_COLOR);
++    const int reuse = old && old->lw == w && old->lh == h;
++    const u32 target = reuse ? z->depth_color
++                             : vk_eng_color_target_create(user, format, w, h, NULL, 0);
++    if (!target) return 0;
++
++    /* Preserve the engine's current bindings across our internal conversion draw. */
++    vk_eng_saved_state st;
++    vk_eng_state_save(&st);
++    static const float vertices[][4] = { {-1,-1,0,1}, {3,-1,0,1}, {-1,3,0,1} };
++    const u32 textures[RSX_BE_MAX_TEXTURES] = { z->depth_sample };
++    const rsx_be_sampler_desc samplers[RSX_BE_MAX_TEXTURES] = {0};
++    vk_eng_bind_targets(user, &target, 1, 0);
++    vk_eng_bind_pipeline(user, s_e2.depth_color_pipeline);
++    vk_eng_bind_textures(user, textures, samplers, 1);
++    vk_eng_set_viewport(user, 0, 0, (float)w, (float)h);
++    vk_eng_set_scissor(user, 0, 0, w, h);
++
++    const u32 draws_before = s_g.draws;
++    vk_eng_draw(user, RSX_TOPOLOGY_TRIANGLES, vertices, 3, 16, NULL, 0);
++    vk_eng_state_restore(&st);
++    if (s_g.draws == draws_before) {
++        if (!reuse) vk_eng_release(user, target);
++        return 0;
++    }
++    z->depth_color = target;
++    return target;
 +}
 +
 +/* rsx_draw_backend.depth_snapshot_rgba8: the Z24S8 bytes as R,G,B,A8 (R =
@@ -19405,7 +19484,7 @@ index 6f325854..16d193cc 100644
  static const rsx_draw_backend s_vk_engine_backend = {
      .user                 = NULL,
      .init                 = vk_eng_init,
-@@ -4608,6 +7639,7 @@ static const rsx_draw_backend s_vk_engine_backend = {
+@@ -4608,6 +7620,7 @@ static const rsx_draw_backend s_vk_engine_backend = {
      .depth_target_create  = vk_eng_depth_target_create,
      .depth_target_release = vk_eng_depth_target_release,
      .depth_snapshot       = vk_eng_depth_snapshot,
@@ -19413,7 +19492,7 @@ index 6f325854..16d193cc 100644
      .color_snapshot       = vk_eng_color_snapshot,
      .pipeline_create      = vk_eng_pipeline_create,
      .pipeline_release     = vk_eng_pipeline_release,
-@@ -4624,14 +7656,23 @@ static const rsx_draw_backend s_vk_engine_backend = {
+@@ -4624,14 +7637,23 @@ static const rsx_draw_backend s_vk_engine_backend = {
      .set_depth_bias       = vk_eng_set_depth_bias,
      .set_blend_color      = vk_eng_set_blend_color,
      .draw                 = vk_eng_draw,
@@ -19439,7 +19518,7 @@ index 6f325854..16d193cc 100644
      .texture_upload_ordered = 1,
  };
  
-@@ -4650,6 +7691,72 @@ static rsx_backend s_vulkan_backend = {
+@@ -4650,6 +7672,72 @@ static rsx_backend s_vulkan_backend = {
  /* ---------------------------------------------------------------------------
   * Public entry points
   * -------------------------------------------------------------------------*/
@@ -19512,7 +19591,7 @@ index 6f325854..16d193cc 100644
  static int vk_init_all(u32 width, u32 height, const char* title)
  {
      pthread_mutex_init(&s_vk.queue_mu, NULL);
-@@ -4729,6 +7836,13 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -4729,6 +7817,13 @@ static int vk_init_all(u32 width, u32 height, const char* title)
       * have their own); without it every target takes target A's. */
      want.independentBlend = have.independentBlend;
      s_vk.indep_blend_ok = have.independentBlend ? 1 : 0;
@@ -19526,7 +19605,7 @@ index 6f325854..16d193cc 100644
      VkDeviceCreateInfo dci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                 .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                                 .enabledExtensionCount = s_vk.windowed ? 1u : 0u,
-@@ -4773,6 +7887,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -4773,6 +7868,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, s_vk.depth_aspect)) return -1;
      if (vk_create_host_buffer(&s_vk.readback, (VkDeviceSize)s_vk.width * s_vk.height * 4u,
                                VK_BUFFER_USAGE_TRANSFER_DST_BIT)) return -1;
@@ -19534,7 +19613,7 @@ index 6f325854..16d193cc 100644
      if (vk_create_render_pass()) return -1;
      if (vk_create_pipeline_objects()) return -1;
      if (vk_guest_init()) {
-@@ -4868,6 +7983,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4868,6 +7964,7 @@ void rsx_vulkan_backend_shutdown(void)
      if (s_vk.windowed || s_vk.window) vk_window_drop(NULL);
      if (s_vk.device) {
          vk_device_idle();
@@ -19542,7 +19621,7 @@ index 6f325854..16d193cc 100644
          vk_guest_shutdown();
          for (int i = 0; i < VK_PIPELINE_SLOTS; i++)
              if (s_vk.pipelines[i]) pvkDestroyPipeline(s_vk.device, s_vk.pipelines[i], NULL);
-@@ -4875,6 +7991,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4875,6 +7972,7 @@ void rsx_vulkan_backend_shutdown(void)
          if (s_vk.desc_pool)   pvkDestroyDescriptorPool(s_vk.device, s_vk.desc_pool, NULL);
          if (s_vk.set_layout)  pvkDestroyDescriptorSetLayout(s_vk.device, s_vk.set_layout, NULL);
          if (s_vk.sampler)     pvkDestroySampler(s_vk.device, s_vk.sampler, NULL);
@@ -19550,7 +19629,7 @@ index 6f325854..16d193cc 100644
          for (u32 i = 0; i < s_vk.samp_count; i++)
              pvkDestroySampler(s_vk.device, s_vk.samp_cache[i].s, NULL);
          if (s_vk.vs)          pvkDestroyShaderModule(s_vk.device, s_vk.vs, NULL);
-@@ -4885,6 +8002,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4885,6 +7983,7 @@ void rsx_vulkan_backend_shutdown(void)
          vk_destroy_image(&s_vk.dummy);
          vk_destroy_image(&s_vk.depth);
          vk_destroy_image(&s_vk.color);
@@ -19558,7 +19637,7 @@ index 6f325854..16d193cc 100644
          vk_destroy_buffer(&s_vk.vertices);
          vk_destroy_buffer(&s_vk.readback);
          if (s_vk.fence) pvkDestroyFence(s_vk.device, s_vk.fence, NULL);
-@@ -4995,4 +8113,35 @@ int rsx_vulkan_backend_depth_bounds(void)
+@@ -4995,4 +8094,35 @@ int rsx_vulkan_backend_depth_bounds(void)
      return s_vk.eng_active && s_vk.depth_bounds_ok;
  }
  

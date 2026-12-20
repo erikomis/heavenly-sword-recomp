@@ -583,8 +583,10 @@ void hs_android_setup(int* argc, char*** argv)
     set_default("PS3_VERBOSE", "0");
     set_default("PS3_PAD_LIGHT", "D6AA46");
     /* SDL's AAudio stream asks for more slack than CoreAudio's (PES 2013 and
-     * the Resistance ports, same tablet). */
+     * the Resistance ports, same tablet). ITU downmix avoids hard-clipping
+     * distortion on loud 7.1 battle mixes. */
     set_default("AUDIO_ELASTIC", "16");
+    set_default("PS3_AUDIO_DOWNMIX", "itu");
     /* The Vulkan backend with its SDL window and the guest's own programs
      * through the shared draw engine, draws batched per submission. */
     set_default("PS3RECOMP_VK_WINDOW", "1");
