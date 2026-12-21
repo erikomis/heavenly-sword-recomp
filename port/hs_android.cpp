@@ -36,6 +36,7 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -449,11 +450,13 @@ static void* place_loop(void*)
             if (!strncmp(comm, "spu FMOD", 8)) {
                 /* FMOD's SPU mixer saturates a 2.0 GHz slow core during heavy
                  * chapter 1 combat (dropping 40-59 audio blocks/s = choppy
-                 * holes). Give it the 6 fast cores by default so battle audio
-                 * stays glitch-free; HS_FMOD_SLOW=1 restores slow-core pinning. */
+                 * holes). Give it the 6 fast cores and THREAD_PRIORITY_AUDIO
+                 * (nice -16) by default so battle audio stays glitch-free;
+                 * HS_FMOD_SLOW=1 restores slow-core pinning. */
                 const char* fs = getenv("HS_FMOD_SLOW");
                 if (fs && fs[0] == '1') { set = &s_slow_cpus; why = "audio mixer (slow)"; }
                 else { set = &s_fast_cpus; why = "audio mixer"; }
+                setpriority(PRIO_PROCESS, tid, -16);
             }
             else if (tid == s_main_tid || tid == s_rsx_tid || !strncmp(comm, "spurs pm", 8)) {
                 set = &s_fast_cpus; why = "frame path";
