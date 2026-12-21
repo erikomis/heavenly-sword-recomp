@@ -15216,7 +15216,7 @@ index af381a95..a29fa9c7 100644
                            rsx_vp_input_analysis* analysis);
  
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index 6f325854..264f06d8 100644
+index 6f325854..fad8ea28 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -53,6 +53,7 @@
@@ -19061,7 +19061,7 @@ index 6f325854..264f06d8 100644
              }
              if (tries || !s_eb_pending) { batched = 0; break; }
              vk_eng_flush();
-@@ -4526,74 +6930,776 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4526,74 +6930,782 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          if (batched && !set) batched = 0;
      }
      if (batched) {
@@ -19552,7 +19552,7 @@ index 6f325854..264f06d8 100644
 + * once and is skipped. Only R8G8B8A8 frames are processed. */
 +static struct {
 +    int   read, aa;                  /* aa: 0 off, 1 SMAA */
-+    float sharpen, vib, con;
++    float sharpen, vib, con, gamma;
 +    u32   pipe_edge, pipe_weight, pipe_blend, pipe_final;
 +    int   failed;
 +    u32   w, h;                      /* the targets' size */
@@ -19631,6 +19631,9 @@ index 6f325854..264f06d8 100644
 +    "        c = saturate(lerp(l.xxx, c, 1.0 + pc[1].y * (1.0 - sat)));\n"
 +    "    }\n"
 +    "    c = saturate((c - 0.5) * pc[1].z + 0.5);\n"
++    "    if (pc[1].w > 0.0 && pc[1].w != 1.0) {\n"
++    "        c = pow(max(c, 0.0), (1.0 / pc[1].w).xxx);\n"
++    "    }\n"
 +    "    return float4(c, ce.a);\n"
 +    "}\n";
 +
@@ -19659,9 +19662,11 @@ index 6f325854..264f06d8 100644
 +    { const double v = e && *e ? atof(e) : 0.0; s_post.vib = !(v == v) ? 0.0f : v < -1.0 ? -1.0f : v > 1.0 ? 1.0f : (float)v; }
 +    e = getenv("PS3_CONTRAST");
 +    { const double v = e && *e ? atof(e) : 1.0; s_post.con = !(v > 0.0) ? 1.0f : v < 0.5 ? 0.5f : v > 1.5 ? 1.5f : (float)v; }
-+    if (s_post.aa || s_post.sharpen > 0.0f || s_post.vib != 0.0f || s_post.con != 1.0f)
-+        VK_LOG("picture: AA %s, sharpen %.2f, vibrance %.2f, contrast %.2f\n",
-+               s_post.aa ? "SMAA" : "off", (double)s_post.sharpen, (double)s_post.vib, (double)s_post.con);
++    e = getenv("PS3_GAMMA");
++    { const double v = e && *e ? atof(e) : 1.0; s_post.gamma = !(v > 0.0) ? 1.0f : v < 0.5 ? 0.5f : v > 2.5 ? 2.5f : (float)v; }
++    if (s_post.aa || s_post.sharpen > 0.0f || s_post.vib != 0.0f || s_post.con != 1.0f || s_post.gamma != 1.0f)
++        VK_LOG("picture: AA %s, sharpen %.2f, vibrance %.2f, contrast %.2f, gamma %.2f\n",
++               s_post.aa ? "SMAA" : "off", (double)s_post.sharpen, (double)s_post.vib, (double)s_post.con, (double)s_post.gamma);
 +}
 +
 +/* A colour target of exactly w x h (not scaled by PS3_RES_SCALE). */
@@ -19727,7 +19732,7 @@ index 6f325854..264f06d8 100644
 +            if (!s_post.area || !s_post.search) { VK_LOG("picture: no SMAA tables; SMAA off\n"); s_post.aa = 0; }
 +        }
 +    }
-+    const int want_final = s_post.sharpen > 0.0f || s_post.vib != 0.0f || s_post.con != 1.0f;
++    const int want_final = s_post.sharpen > 0.0f || s_post.vib != 0.0f || s_post.con != 1.0f || s_post.gamma != 1.0f;
 +    if (want_final && !s_post.pipe_final) {
 +        s_post.pipe_final = vk_pp_pipeline(user, s_pp_final);
 +        if (!s_post.pipe_final) VK_LOG("picture: the sharpen/colour pass could not be built; off\n");
@@ -19780,7 +19785,7 @@ index 6f325854..264f06d8 100644
 +static u32 vk_post_frame(void* user, u32 surface)
 +{
 +    vk_pp_read();
-+    if (!s_post.aa && !(s_post.sharpen > 0.0f) && s_post.vib == 0.0f && s_post.con == 1.0f) return surface;
++    if (!s_post.aa && !(s_post.sharpen > 0.0f) && s_post.vib == 0.0f && s_post.con == 1.0f && s_post.gamma == 1.0f) return surface;
 +    if (s_post.failed || !s_g.on) return surface;
 +    const vk_eng_obj* o = vk_eng_get(surface, VK_ENG_COLOR);
 +    if (!o || o->fmt != VK_FORMAT_R8G8B8A8_UNORM) return surface;
@@ -19802,7 +19807,7 @@ index 6f325854..264f06d8 100644
 +    if (pcu) memcpy(pcs, pcu, sizeof pcs);
 +
 +    float pc[16] = { 1.0f / (float)w, 1.0f / (float)h, (float)w, (float)h,
-+                     s_post.sharpen, s_post.vib, s_post.con, 0.0f };
++                     s_post.sharpen, s_post.vib, s_post.con, s_post.gamma };
 +    u32 cur = surface;
 +    if (s_post.aa) {
 +        static const float zero[4] = { 0, 0, 0, 0 };
@@ -19833,6 +19838,7 @@ index 6f325854..264f06d8 100644
 +    memcpy(s_e2.vp, vp, sizeof vp); memcpy(s_e2.sc, sc, sizeof sc);
 +    s_e2.have_vp = hvp; s_e2.have_sc = hsc;
 +    if (pcu) memcpy(pcu, pcs, sizeof pcs);
++    s_e2.vs_dirty = 1; s_e2.ps_dirty = 1;
 +    return cur;
 +}
 +
@@ -19874,7 +19880,7 @@ index 6f325854..264f06d8 100644
  static const rsx_draw_backend s_vk_engine_backend = {
      .user                 = NULL,
      .init                 = vk_eng_init,
-@@ -4608,12 +7714,14 @@ static const rsx_draw_backend s_vk_engine_backend = {
+@@ -4608,12 +7720,14 @@ static const rsx_draw_backend s_vk_engine_backend = {
      .depth_target_create  = vk_eng_depth_target_create,
      .depth_target_release = vk_eng_depth_target_release,
      .depth_snapshot       = vk_eng_depth_snapshot,
@@ -19889,7 +19895,7 @@ index 6f325854..264f06d8 100644
      .bind_ps_constants    = vk_eng_bind_ps_constants,
      .bind_textures        = vk_eng_bind_textures,
      .bind_vertex_textures = vk_eng_bind_vertex_textures,
-@@ -4624,14 +7732,23 @@ static const rsx_draw_backend s_vk_engine_backend = {
+@@ -4624,14 +7738,23 @@ static const rsx_draw_backend s_vk_engine_backend = {
      .set_depth_bias       = vk_eng_set_depth_bias,
      .set_blend_color      = vk_eng_set_blend_color,
      .draw                 = vk_eng_draw,
@@ -19915,7 +19921,7 @@ index 6f325854..264f06d8 100644
      .texture_upload_ordered = 1,
  };
  
-@@ -4650,6 +7767,72 @@ static rsx_backend s_vulkan_backend = {
+@@ -4650,6 +7773,72 @@ static rsx_backend s_vulkan_backend = {
  /* ---------------------------------------------------------------------------
   * Public entry points
   * -------------------------------------------------------------------------*/
@@ -19988,7 +19994,7 @@ index 6f325854..264f06d8 100644
  static int vk_init_all(u32 width, u32 height, const char* title)
  {
      pthread_mutex_init(&s_vk.queue_mu, NULL);
-@@ -4729,6 +7912,13 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -4729,6 +7918,13 @@ static int vk_init_all(u32 width, u32 height, const char* title)
       * have their own); without it every target takes target A's. */
      want.independentBlend = have.independentBlend;
      s_vk.indep_blend_ok = have.independentBlend ? 1 : 0;
@@ -20002,7 +20008,7 @@ index 6f325854..264f06d8 100644
      VkDeviceCreateInfo dci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                 .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                                 .enabledExtensionCount = s_vk.windowed ? 1u : 0u,
-@@ -4773,6 +7963,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -4773,6 +7969,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, s_vk.depth_aspect)) return -1;
      if (vk_create_host_buffer(&s_vk.readback, (VkDeviceSize)s_vk.width * s_vk.height * 4u,
                                VK_BUFFER_USAGE_TRANSFER_DST_BIT)) return -1;
@@ -20010,7 +20016,7 @@ index 6f325854..264f06d8 100644
      if (vk_create_render_pass()) return -1;
      if (vk_create_pipeline_objects()) return -1;
      if (vk_guest_init()) {
-@@ -4868,6 +8059,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4868,6 +8065,7 @@ void rsx_vulkan_backend_shutdown(void)
      if (s_vk.windowed || s_vk.window) vk_window_drop(NULL);
      if (s_vk.device) {
          vk_device_idle();
@@ -20018,7 +20024,7 @@ index 6f325854..264f06d8 100644
          vk_guest_shutdown();
          for (int i = 0; i < VK_PIPELINE_SLOTS; i++)
              if (s_vk.pipelines[i]) pvkDestroyPipeline(s_vk.device, s_vk.pipelines[i], NULL);
-@@ -4875,6 +8067,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4875,6 +8073,7 @@ void rsx_vulkan_backend_shutdown(void)
          if (s_vk.desc_pool)   pvkDestroyDescriptorPool(s_vk.device, s_vk.desc_pool, NULL);
          if (s_vk.set_layout)  pvkDestroyDescriptorSetLayout(s_vk.device, s_vk.set_layout, NULL);
          if (s_vk.sampler)     pvkDestroySampler(s_vk.device, s_vk.sampler, NULL);
@@ -20026,7 +20032,7 @@ index 6f325854..264f06d8 100644
          for (u32 i = 0; i < s_vk.samp_count; i++)
              pvkDestroySampler(s_vk.device, s_vk.samp_cache[i].s, NULL);
          if (s_vk.vs)          pvkDestroyShaderModule(s_vk.device, s_vk.vs, NULL);
-@@ -4885,6 +8078,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4885,6 +8084,7 @@ void rsx_vulkan_backend_shutdown(void)
          vk_destroy_image(&s_vk.dummy);
          vk_destroy_image(&s_vk.depth);
          vk_destroy_image(&s_vk.color);
@@ -20034,7 +20040,7 @@ index 6f325854..264f06d8 100644
          vk_destroy_buffer(&s_vk.vertices);
          vk_destroy_buffer(&s_vk.readback);
          if (s_vk.fence) pvkDestroyFence(s_vk.device, s_vk.fence, NULL);
-@@ -4995,4 +8189,35 @@ int rsx_vulkan_backend_depth_bounds(void)
+@@ -4995,4 +8195,35 @@ int rsx_vulkan_backend_depth_bounds(void)
      return s_vk.eng_active && s_vk.depth_bounds_ok;
  }
  
@@ -24486,13 +24492,21 @@ index 55a2cbe0..1cb00249 100644
   * write does not cost it its reservation on hardware. */
  void spu_coh_notify_write_except(uint32_t ea, const void* self);
 diff --git a/runtime/spu/spu_context.h b/runtime/spu/spu_context.h
-index 859aa6bd..ed9c7711 100644
+index 859aa6bd..a46bf834 100644
 --- a/runtime/spu/spu_context.h
 +++ b/runtime/spu/spu_context.h
-@@ -439,6 +439,26 @@ typedef struct spu_context {
+@@ -439,6 +439,34 @@ typedef struct spu_context {
       * reservation ends on this thread. Owner thread only. */
      uint32_t coh_live_line;
      int coh_live_counted;
++
++    /* Per-context SPU dispatch state (from undecuple/loom patch 1017): replaces
++     * thread-local g_spu_trampoline_fn / g_spu_pch / g_spu_pch_n so Android's
++     * dlopen'd libmain.so and MinGW/Darwin skip TLS resolution on every SPU
++     * trampoline hop and drain call. */
++    void   (*tramp_fn)(struct spu_context*);
++    uint32_t pch_ring[8];
++    unsigned pch_n;
 +
 +    /* Per-context MFC lookup cache (from undecuple/loom patch 1017): avoids
 +     * acquiring s_mfc_claim_lock, walking s_mfc_slots, or calling TLS on every
@@ -24516,6 +24530,28 @@ index 859aa6bd..ed9c7711 100644
  } spu_context;
  
  /* event_status is written from more than one host thread: the SPU's own
+@@ -905,15 +933,16 @@ static inline int spu_channel_has_data(const spu_channel* ch)
+  * function in the active image and runs it. Referenced by SPU_RET/SPU_DRAIN. */
+ void spu_indirect_branch(spu_context* ctx);
+ 
+-/* Pending cross-function transfer target; NULL when none. Thread-local: each
+- * spu_context is pinned to one host thread for its lifetime. */
+-extern SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*);
++/* Pending cross-function transfer target; NULL when none. Stored in spu_context
++ * (undecuple/loom patch 1017): every runtime and lifted caller has `ctx` in
++ * scope, eliminating dynamic TLS lookups on every SPU call, return, and drain. */
++#define g_spu_trampoline_fn ((ctx)->tramp_fn)
+ 
+ /* Ring of the last PCs this SPU thread executed, for the unlifted-branch
+  * report. The dispatcher records indirect branches; SPU_DRAIN records every
+  * trampoline hop, which is the one that actually precedes a bad branch. */
+-extern SPU_THREAD_LOCAL uint32_t g_spu_pch[8];
+-extern SPU_THREAD_LOCAL unsigned g_spu_pch_n;
++#define g_spu_pch   ((ctx)->pch_ring)
++#define g_spu_pch_n ((ctx)->pch_n)
+ 
+ /* Central per-transfer hooks (stubbed in spu_drain.c until their milestones). */
+ void yz_lockstep_tick(spu_context* ctx);             /* round-robin token gate */
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
 index b68b18e8..03cb2258 100644
 --- a/runtime/spu/spu_dma.h
@@ -24587,10 +24623,23 @@ index b68b18e8..03cb2258 100644
  
      /* Mark tag as in-progress */
 diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
-index 077a1b91..0408720a 100644
+index 077a1b91..5648dbf1 100644
 --- a/runtime/spu/spu_drain.c
 +++ b/runtime/spu/spu_drain.c
-@@ -93,10 +93,16 @@ static int spu_task_launch_diagnostics(void)
+@@ -27,10 +27,8 @@ typedef struct spu_irq_frame {
+     int                   image_id;
+ } spu_irq_frame;
+ 
+-/* Pending cross-function transfer target for this host thread's SPU context. */
+-SPU_THREAD_LOCAL void (*g_spu_trampoline_fn)(spu_context*) = 0;
+-SPU_THREAD_LOCAL uint32_t g_spu_pch[8];
+-SPU_THREAD_LOCAL unsigned g_spu_pch_n;
++/* Pending cross-function transfer target lives in spu_context (tramp_fn,
++ * pch_ring, pch_n; see spu_context.h macros). */
+ 
+ /* yz_lockstep_tick now has its real body in spu_lockstep.c (milestone 2). */
+ 
+@@ -93,10 +91,16 @@ static int spu_task_launch_diagnostics(void)
  /* A drain may resolve the history TLS address once for its owning frame.
   * Keep checkpoint order: stack reset can unwind before steps increment, and
   * guest calls can change PM-flow, PC and steps before the next hop. */
@@ -24608,7 +24657,7 @@ index 077a1b91..0408720a 100644
      extern void spu_check_stack_reset(spu_context*, void (*)(spu_context*));
      if (spu_stack_reset_needed(ctx))
          spu_check_stack_reset(ctx, (void (*)(spu_context*))fn);
-@@ -146,7 +152,7 @@ static void spu_job_ls0_note(const spu_context* ctx)
+@@ -146,7 +150,7 @@ static void spu_job_ls0_note(const spu_context* ctx)
  
  void spu_task_launch_check(spu_context* ctx, void* fn)
  {
@@ -24617,7 +24666,7 @@ index 077a1b91..0408720a 100644
  }
  
  SPU_DRAIN_INLINE void spu_drain_hop_inline(spu_context* ctx,
-@@ -160,7 +166,7 @@ SPU_DRAIN_INLINE void spu_drain_hop_inline(spu_context* ctx,
+@@ -160,7 +164,7 @@ SPU_DRAIN_INLINE void spu_drain_hop_inline(spu_context* ctx,
  
  void spu_drain_hop(spu_context* ctx, void (*fn)(spu_context*))
  {
@@ -24626,7 +24675,7 @@ index 077a1b91..0408720a 100644
  }
  
  static void spu_task_launch_slow(spu_context* ctx)
-@@ -556,8 +562,9 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
+@@ -556,8 +560,9 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
      spu_irq_frame f;
      f.prev = 0; f.depth = 0; f.image_id = 0;
      /* Nested contexts/drains share this thread's cursor. Only its address is

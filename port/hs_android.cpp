@@ -611,6 +611,9 @@ void hs_android_setup(int* argc, char*** argv)
      * row tablet panel in display hardware at zero GPU cost (~8.3x fewer
      * present-blit pixels than native 3504x2190 -> steadier 30 fps & thermals). */
     set_default("PS3RECOMP_VK_SWAPCHAIN_MAX_H", "720");
+    /* Gentle display-gamma lift (1.22) so Heavenly Sword's dark shadows do not
+     * crush on Android tablet panels; override with PS3_GAMMA=1.0 in env.txt. */
+    set_default("PS3_GAMMA", "1.22");
     /* 250 us idle poll (4000 Hz) instead of 100 us (10000 Hz): SPU put moves
      * still wake immediately via g_gcm_put_doorbell, while cutting idle
      * scheduler wakeups on mobile big cores. */
