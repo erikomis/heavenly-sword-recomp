@@ -604,6 +604,7 @@ void hs_android_setup(int* argc, char*** argv)
     set_default("PS3RECOMP_FULLSCREEN", "1");
     set_default("PS3RECOMP_VK_GUEST_PROGRAMS", "1");
     set_default("VK_DRAW_BATCH", "1");
+    set_default("VK_DRAW_BATCH_ASYNC", "1");
     set_default("VK_NARROW_BARRIERS", "1");
     /* 1:1 720p swapchain by default on Android (override with 0 or 1080 in
      * env.txt): lets Android's Hardware Composer/DPU scale 720p to the 2190+
@@ -621,11 +622,14 @@ void hs_android_setup(int* argc, char*** argv)
     set_default("PPU_HOTREAD", "0");
     set_default("SPU_SPIN_WATCH", "0");
     set_default("SPU_DMA_REPEAT_LIMIT", "0");
-    /* ARM64 monitor-based wait (ldaxr + wfe) in spu_lockline_futex_slow and
-     * the WWS job-manager spin loops (func_00CAE0E8 / func_00CAE13C): replaces
-     * hot Prime-X4 busy spins with low-power hardware waits that wake on the
-     * cache-line write, cutting thermal throttling and L3 contention. */
-    set_default("SPU_LOCKLINE_WFE", "1");
+    /* Short lock-line spin (~5 us) before futex park: keeps contended SPU
+     * GETLLAR/PUTLLC handoffs snappy without wasting cores. (SPU_LOCKLINE_WFE=1
+     * regressed to 38% CPU in simpleperf because 256 x <=100 us WFE waits
+     * stalled threads for milliseconds when a holder was preempted.) */
+    set_default("SPU_LOCKLINE_SPIN", "512");
+    /* ARM64 monitor-based wait (ldaxr + wfe) in the WWS job-manager spin loops
+     * (func_00CAE0E8 / func_00CAE13C): replaces hot Prime-X4 busy spins with
+     * low-power hardware waits that wake on the cache-line write. */
     set_default("HS_JOBWAIT_WFE", "1");
     /* No keyboard on a tablet: SDL controllers only. */
     set_default("PAD_NO_KEYBOARD", "1");

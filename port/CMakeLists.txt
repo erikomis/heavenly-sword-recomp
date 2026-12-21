@@ -80,7 +80,11 @@ add_subdirectory("${PS3RECOMP_DIR}" "${CMAKE_BINARY_DIR}/ps3recomp_sdk"
 # runtime holds the draw engine, the SPU channels and the MFC; its own target only,
 # because a flag on the game target would recompile every lifted chunk.
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-    target_compile_options(ps3recomp_runtime PRIVATE -O2)
+    if(ANDROID)
+        target_compile_options(ps3recomp_runtime PRIVATE -O3 -fno-semantic-interposition -fomit-frame-pointer)
+    else()
+        target_compile_options(ps3recomp_runtime PRIVATE -O2)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -232,6 +236,9 @@ if(SPU_SOURCES)
         COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
     if(MSVC)
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "/O2")
+    elseif(ANDROID)
+        set_source_files_properties(${SPU_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "-O3;-fno-semantic-interposition;-fomit-frame-pointer")
     else()
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "-O2")
     endif()
@@ -369,7 +376,8 @@ if(ANDROID)
         "Target CPU flags for the Android build")
     target_compile_options(${PROJECT_NAME} PRIVATE ${HS_ANDROID_CPU})
     target_compile_options(ps3recomp_runtime PRIVATE ${HS_ANDROID_CPU})
-    set_property(SOURCE ${RECOMP_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-g0")
+    set_property(SOURCE ${RECOMP_SOURCES} ${PS3RECOMP_SCAFFOLD} APPEND PROPERTY
+        COMPILE_OPTIONS "-g0;-fno-semantic-interposition;-fomit-frame-pointer")
     # The NDK also puts -fstack-protector-strong and _FORTIFY_SOURCE=2 on
     # every compile: a canary load and check in each of the lifted code's
     # small functions that keeps a local by address, and checked string
