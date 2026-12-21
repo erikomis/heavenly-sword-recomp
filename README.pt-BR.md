@@ -62,7 +62,8 @@ mesmo autor. Veja [CREDITS.pt-BR.md](CREDITS.pt-BR.md).
 | O app: instalar, recompilar, jogar, ajustes, controles, saves, modo debug | 🧪 novo (2026-11-30), a partir do launcher do Afro Samurai |
 | RecompLauncher (`recomplauncher.json`, instalar e jogar sem janela) | 🧪 novo, ainda não listado |
 | O jogo inteiro | ❓ o capítulo 1 ainda não foi jogado até o fim |
-| Linux e Windows | ⏳ planejado |
+| Windows | 🧪 experimental: compilado do código ([docs/WINDOWS.md](docs/WINDOWS.md)), jogado pelo app; a batalha do prólogo em 1440p roda a 23–28 fps |
+| Linux | ⏳ planejado |
 
 Detalhes e próximos passos no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
@@ -143,7 +144,7 @@ CPU/GPU) e **Sair do jogo**.
 - Na primeira vez que o jogo mostra um efeito novo, os shaders dele são
   traduzidos, o que trava um quadro; o cache de shaders faz disso um custo
   único.
-- Windows e Linux ainda não são suportados.
+- O Windows é experimental (compilado do código, abaixo de 30 fps nas batalhas grandes em 1440p); o Linux ainda não é suportado.
 
 ## Em andamento
 
@@ -157,7 +158,7 @@ O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md))
 - **O app:** a listagem no RecompLauncher e um teste em janela de todas as
   páginas com este jogo. A partir da v0.1.1 ele se atualiza sozinho
   (Atualizações > Baixar e instalar).
-- **Windows e Linux:** planejados.
+- **Windows:** 30 fps estáveis nas batalhas grandes em 1440p, depois instalar pelo app. **Linux:** planejado.
 
 ## Compilando a partir do código
 

@@ -309,8 +309,15 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
 
 ### Other platforms
 
-- [ ] Windows and Linux: the toolkit builds there; the port, the build
-      scripts and the app need the work the other ports did.
+- [ ] Windows (experimental, 2026-12-21): built from source with
+      [docs/WINDOWS.md](docs/WINDOWS.md) (clang-cl, Vulkan) and played
+      through the app's Play button; installing from the app stays macOS
+      only. The characters' ambient light is right, and the crash at a
+      level's start is fixed (0 in 10 runs since). At x2 (1440p) the
+      prologue battle runs at 23-28 fps (26-27 with PGO): not yet a steady
+      30. Half of the main thread's frame is spent waiting for the SPU jobs
+      while the five job lanes are about half idle.
+- [ ] Linux: the toolkit builds there; the port needs the work Windows got.
 
 ### Out of scope for now
 

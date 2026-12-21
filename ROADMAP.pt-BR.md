@@ -329,7 +329,15 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
 ### Outras plataformas
 
-- [ ] Windows e Linux: o toolkit compila lá; o port, os scripts de build e o
+- [ ] Windows (experimental, 2026-12-21): compilado do código com o
+      [docs/WINDOWS.md](docs/WINDOWS.md) (clang-cl, Vulkan) e jogado pelo
+      botão Jogar do app; instalar pelo app continua só no macOS. A luz
+      ambiente dos personagens está certa, e a falha no início de uma fase foi
+      corrigida (0 em 10 execuções desde então). Em x2 (1440p) a batalha do
+      prólogo roda a 23-28 fps (26-27 com PGO): ainda não são 30 estáveis.
+      Metade do quadro da thread principal é espera pelos jobs das SPUs,
+      com as cinco lanes de jobs ociosas metade do tempo.
+- [ ] Linux: o toolkit compila lá; o port, os scripts de build e o
       app precisam do trabalho que os outros ports fizeram.
 
 ### Fora do escopo por enquanto

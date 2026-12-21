@@ -61,7 +61,8 @@ the layout, tools, launcher and toolkit patch of the author's
 | The app: install, rebuild, play, settings, controls, saves, debug mode | 🧪 new (2026-11-30), from the Afro Samurai launcher |
 | RecompLauncher (`recomplauncher.json`, headless install and play) | 🧪 new, not listed yet |
 | Whole game | ❓ chapter 1 has not been played through yet |
-| Linux and Windows | ⏳ planned |
+| Windows | 🧪 experimental: built from source ([docs/WINDOWS.md](docs/WINDOWS.md)), played from the app; the prologue battle at 1440p runs at 23–28 fps |
+| Linux | ⏳ planned |
 
 Details and next steps in [ROADMAP.md](ROADMAP.md).
 
@@ -138,7 +139,7 @@ controls (live remapping), a performance HUD (fps, frame time, CPU/GPU) and
   the automated probe that ran at the same time.
 - The first time the game shows a new effect its shaders are translated,
   which stalls a frame; the shader cache makes each one a one-time cost.
-- Windows and Linux are not supported yet.
+- Windows is experimental (built from source, below 30 fps in big battles at 1440p); Linux is not supported yet.
 
 ## Work in progress
 
@@ -151,7 +152,7 @@ What is being worked on now (details in [ROADMAP.md](ROADMAP.md)):
 - **The app:** the RecompLauncher listing and a windowed pass over every
   page on this game. From v0.1.1 it updates itself (Updates > Download and
   install).
-- **Windows and Linux:** planned.
+- **Windows:** a steady 30 fps in big battles at 1440p, then installing from the app. **Linux:** planned.
 
 ## Building from source
 
