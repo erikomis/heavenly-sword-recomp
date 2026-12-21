@@ -75,6 +75,9 @@ static int quit_signal_take(void);   /* SIGINT/SIGTERM asked to quit (below) */
  * there is nothing to shim: the 15.6 ms default timer granularity this works
  * around is a Windows problem. */
 #include <timeapi.h>
+#ifdef _MSC_VER
+#include <intrin.h>   /* _mm_pause */
+#endif
 #endif
 
 /* ---------------------------------------------------------------------------
@@ -140,6 +143,49 @@ void     cellGcmTickFlip(void);
 int      cellGcm_take_flip_pending(void);
 void     cellGcm_rsx_process_fifo(void);      /* drain get -> put */
 unsigned cellGcm_flip_request_count(void);
+}
+
+/* PPU job-manager spin-wait relax (tools/ppu_spin_wfe.py on func_00CAE0E8 /
+ * func_00CAE13C). Those two functions spend ~12 ms/frame (28% of the main PPU
+ * thread) tight-looping PPU_FENCE(seq_cst) waiting for the six 16-bit SPU
+ * worker progress counters at ea..ea+0xA (all in one 64-byte cache line).
+ * HS_JOBWAIT_WFE=1 (default on Android/Windows): on ARM64 arms the exclusive
+ * monitor with ldaxr and sleeps in WFE (~10 ns wake on any SPU counter write,
+ * or <=100 us via the kernel event stream), cutting Prime X4 heat and L3 bus
+ * contention; on x86_64 emits _mm_pause(). HS_JOBWAIT_WFE=0 disables. */
+void hs_ppu_spin_relax(uint32_t ea)
+{
+#if defined(__aarch64__)
+    static int s_wfe = -1;
+    if (s_wfe < 0) {
+        const char* e = getenv("HS_JOBWAIT_WFE");
+        s_wfe = (e && e[0] == '1') ? 1 : 0;
+    }
+    if (s_wfe && vm_base && (ea + 4u) <= ppu_vm_size) {
+        const uint32_t* p = (const uint32_t*)(vm_base + (ea & ~3u));
+        uint32_t dummy;
+        __asm__ __volatile__("ldaxr %w0, [%1]\n\twfe\n\tclrex"
+                             : "=&r"(dummy) : "r"(p) : "memory");
+    }
+#elif defined(_WIN32) || defined(__x86_64__)
+    (void)ea;
+    static int s_pause = -1;
+    if (s_pause < 0) {
+        const char* e = getenv("HS_JOBWAIT_WFE");
+        s_pause = (e && e[0] == '1') ? 1 : 0;
+    }
+    if (s_pause) {
+        for (int i = 0; i < 8; i++) {
+#if defined(_MSC_VER)
+            _mm_pause();
+#else
+            __builtin_ia32_pause();
+#endif
+        }
+    }
+#else
+    (void)ea;
+#endif
 }
 
 /* ---------------------------------------------------------------------------

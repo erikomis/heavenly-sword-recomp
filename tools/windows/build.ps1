@@ -110,6 +110,7 @@ try {
             Write-Host "windows build: lift_opt $RecompDir -> $optDir"
             & $py.Source -I (Join-Path $HsRoot "tools\lift_opt.py") $RecompDir $optDir --passes $passes -j 1
             if ($LASTEXITCODE -ne 0) { throw "lift_opt.py failed (exit $LASTEXITCODE)" }
+            & $py.Source -I (Join-Path $HsRoot "tools\ppu_spin_wfe.py") $optDir
             $EffectiveRecomp = $optDir
         }
     }

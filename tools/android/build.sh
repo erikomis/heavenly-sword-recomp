@@ -94,6 +94,7 @@ if [ "${HS_LIFT_OPT:-1}" != 0 ]; then
         --passes ${HS_LIFT_OPT_PASSES:-drain,so,cr,noalias,nan,tail} -j ${HS_LIFT_OPT_JOBS:-4} \
         > "$optlog" 2>&1 || { tail -20 "$optlog"; print -u2 "android build: lift_opt failed"; exit 1; }
     grep -E "^lift_opt: [0-9]+ files|tail:" "$optlog" | cut -c1-200
+    "$PY" -I "$HS_ROOT/tools/ppu_spin_wfe.py" "$OPT_DIR"
     HS_RECOMP=$OPT_DIR
 fi
 # A build directory configured for the other tree is pointed at this one
