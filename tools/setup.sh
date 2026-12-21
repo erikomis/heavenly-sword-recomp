@@ -13,7 +13,7 @@
 # No key constant is in this script or anywhere in the repository.
 set -eu
 here=${0:A:h}; source "$here/env.sh"
-fail() { print -u2 -r -- "setup: $*"; exit 1; }
+fail() { print -u2 -r -- "ERROR: setup: $*"; exit 1; }
 check=0 key_source=()
 while (( $# )); do
     case $1 in
@@ -40,7 +40,8 @@ else
         command -v $pybin >/dev/null || fail "Python 3.12 missing (brew install python@3.12) or set PYBIN"
         $pybin -m venv "$HS_VENV"
     fi
-    "$PY" -m pip install --quiet -r "$PS3RECOMP_DIR/requirements.txt"
+    "$PY" -m pip install --quiet -r "$PS3RECOMP_DIR/requirements.txt" ||
+        fail "Python's packages could not be installed (pip's own message is above)"
     "$PY" "$here/fetch_keys.py" --out "$HS_KEYS" "${key_source[@]}" >/dev/null
 fi
 print -r -- "setup: ready (toolkit, Python packages, keys)."

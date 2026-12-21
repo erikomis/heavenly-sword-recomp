@@ -16,7 +16,7 @@ here=${0:A:h}; source "$here/env.sh"
 BASE=d81c393e
 PATCH=$HS_ROOT/patches/ps3recomp-d81c393e-hs.patch
 URL=${PS3RECOMP_URL:-https://github.com/sp00nznet/ps3recomp.git}
-fail() { print -u2 -r -- "setup_toolkit: $*"; exit 1; }
+fail() { print -u2 -r -- "ERROR: setup_toolkit: $*"; exit 1; }
 check=0
 case ${1:-} in
     --check) check=1 ;;
@@ -27,11 +27,36 @@ esac
 command -v git >/dev/null || fail "git is missing"
 [[ -f $PATCH ]] || fail "patch missing: $PATCH"
 
+# Checkout and patch are compared as git trees, never as diff text: the text
+# of a diff depends on the machine's git (the function names in the hunk
+# headers, diff.noprefix, core.abbrev...). A comparison of the text failed on
+# a fresh clone wherever git was set up unlike the maintainer's, and the
+# install stopped there for good.
+patch_tree() {   # <checkout> <patch>: the tree of BASE with the patch on it
+    local idx=$(mktemp -t toolkit-idx.XXXXXX) rc=0
+    rm -f "$idx"   # git makes it: an empty file is not an index
+    GIT_INDEX_FILE=$idx git -C "$1" read-tree "$BASE" &&
+        GIT_INDEX_FILE=$idx git -C "$1" apply --cached --binary --whitespace=nowarn "$2" 2>/dev/null &&
+        GIT_INDEX_FILE=$idx git -C "$1" write-tree || rc=1
+    rm -f "$idx"
+    return $rc
+}
+checkout_tree() {   # <checkout>: the tree of its files, new ones included
+    local idx=$(mktemp -t toolkit-idx.XXXXXX) rc=0
+    cp "$(git -C "$1" rev-parse --absolute-git-dir)/index" "$idx" &&
+        GIT_INDEX_FILE=$idx git -C "$1" -c core.excludesFile= add -A -- . ':(exclude,glob)**/.DS_Store' &&
+        GIT_INDEX_FILE=$idx git -C "$1" write-tree || rc=1
+    rm -f "$idx"
+    return $rc
+}
+at_base() {
+    local head=$(git -C "$1" rev-parse --verify -q HEAD)
+    [[ -n $head && $head == $(git -C "$1" rev-parse --verify -q "$BASE^{commit}") ]]
+}
 matches() {   # the checkout is at BASE and its changes are exactly the patch
-    local d=$1 head
-    head=$(git -C "$d" rev-parse --verify -q HEAD) || return 1
-    [[ $head == $(git -C "$d" rev-parse --verify -q "$BASE^{commit}") ]] || return 1
-    cmp -s <("$here/export_toolkit_patch.sh" --stdout "$d") "$PATCH"
+    at_base "$1" || return 1
+    local want=$(patch_tree "$1" "$PATCH") have=$(checkout_tree "$1")
+    [[ -n $want && $want == "$have" ]]
 }
 
 # The checkout is BASE plus an earlier version of the patch (the sources were
@@ -39,15 +64,14 @@ matches() {   # the checkout is at BASE and its changes are exactly the patch
 # whose changes are exactly one of the patch's versions in this repository's
 # history is touched; if the move fails it is put back as it was.
 upgrade() {
-    local d=$1 root=${PATCH:h:h} rel=patches/${PATCH:t} cur old rev head ok=1
-    head=$(git -C "$d" rev-parse --verify -q HEAD) || return 1
-    [[ $head == $(git -C "$d" rev-parse --verify -q "$BASE^{commit}") ]] || return 1
+    local d=$1 root=$HS_ROOT rel=patches/ps3recomp-d81c393e-hs.patch cur old rev ok=1
+    at_base "$d" || return 1
     git -C "$root" rev-parse --git-dir >/dev/null 2>&1 || return 1
-    cur=$(mktemp -t toolkit-cur); old=$(mktemp -t toolkit-old)
-    if "$here/export_toolkit_patch.sh" --stdout "$d" > "$cur"; then
+    old=$(mktemp -t toolkit-old.XXXXXX)
+    if cur=$(checkout_tree "$d"); then
         for rev in $(git -C "$root" log --format=%H -- "$rel"); do
             git -C "$root" show "$rev:$rel" > "$old" 2>/dev/null || continue
-            cmp -s "$cur" "$old" || continue
+            [[ $cur == $(patch_tree "$d" "$old") ]] || continue
             if git -C "$d" apply --reverse --binary --whitespace=nowarn "$old"; then
                 if git -C "$d" apply --binary --whitespace=nowarn "$PATCH" && matches "$d"; then
                     ok=0
@@ -59,7 +83,7 @@ upgrade() {
             break
         done
     fi
-    rm -f "$cur" "$old"
+    rm -f "$old"
     return $ok
 }
 
@@ -79,11 +103,11 @@ fi
 (( ! check )) || fail "no toolkit checkout at $PS3RECOMP_DIR (run tools/setup_toolkit.sh)"
 
 tmp=$PS3RECOMP_DIR.partial
-[[ ! -e $tmp ]] || fail "$tmp is left from an earlier run; remove it first"
+rm -rf "$tmp"   # an earlier run stopped half way (this script's own folder)
 print -r -- "setup_toolkit: cloning $URL"
-git clone --quiet "$URL" "$tmp"
+git clone --quiet "$URL" "$tmp" || fail "could not download the toolkit from $URL. Check the internet connection and run this again."
 git -C "$tmp" checkout --quiet -b hs/v0.20 "$BASE"
-git -C "$tmp" apply --binary --whitespace=nowarn "$PATCH" || { print -u2 "setup_toolkit: the patch does not apply; left $tmp for a look"; exit 1; }
+git -C "$tmp" apply --binary --whitespace=nowarn "$PATCH" || fail "the patch does not apply; left $tmp for a look"
 mv "$tmp" "$PS3RECOMP_DIR"
-matches "$PS3RECOMP_DIR" || fail "$PS3RECOMP_DIR does not round-trip to the patch"
+matches "$PS3RECOMP_DIR" || fail "$PS3RECOMP_DIR is not $BASE + the port patch after applying it"
 print -r -- "setup_toolkit: ready: $PS3RECOMP_DIR ($BASE + $(git -C "$PS3RECOMP_DIR" status --porcelain | wc -l | tr -d ' ') changed files)"

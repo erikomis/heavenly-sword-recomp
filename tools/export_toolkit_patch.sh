@@ -27,8 +27,15 @@ gitdir=$(git -C "$dir" rev-parse --git-dir)
 cp "$gitdir/index" "$idx"
 # A throwaway index with every non-ignored file added, so untracked new files
 # are in the diff too.
-GIT_INDEX_FILE=$idx git -C "$dir" add -A
-diff() { GIT_INDEX_FILE=$idx git -C "$dir" diff --cached --binary --no-color "$BASE"; }
+GIT_INDEX_FILE=$idx git -C "$dir" -c core.excludesFile= add -A -- . ':(exclude,glob)**/.DS_Store'
+# The same text on every machine, whatever its git is set up to do (Apple's
+# git also names the Objective-C methods in the hunk headers).
+diff() {
+    GIT_INDEX_FILE=$idx GIT_ATTR_NOSYSTEM=1 git -C "$dir" -c core.attributesFile= -c core.abbrev=8 \
+        -c diff.algorithm=myers -c diff.noprefix=false -c diff.mnemonicPrefix=false \
+        -c diff.context=3 -c diff.interHunkContext=0 -c diff.renames=true \
+        diff --cached --binary --no-color --no-ext-diff "$BASE"
+}
 if (( out )); then
     diff > "$PATCH.partial"
     mv "$PATCH.partial" "$PATCH"
