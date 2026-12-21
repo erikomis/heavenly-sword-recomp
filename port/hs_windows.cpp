@@ -197,6 +197,9 @@ void hs_windows_setup(int* argc, char*** argv)
      * distortion on 7.1 battle mixes. */
     win_set_default("PS3_AUDIO_DOWNMIX", "itu");
     win_set_default("HS_JOBWAIT_WFE", "1");
+    win_set_default("SPU_SPIN_WATCH", "0");
+    win_set_default("SPU_DMA_REPEAT_LIMIT", "0");
+    win_set_default("SPU_RECENT_PC", "0");
     if (win_exists(r + "/port/input.toml"))
         win_set_default("PS3_INPUT_MAP", r + "/port/input.toml");
     else if (win_exists(r + "/input.toml"))

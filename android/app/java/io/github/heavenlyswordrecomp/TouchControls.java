@@ -20,7 +20,9 @@ import android.view.View;
  * small right stick beside the face buttons, Select and Start at the top.
  * MENU presses L3+R3 (the port's in-game menu); the round button at the top
  * hides the pad and shows it again. A physical controller hides it until the
- * screen is touched.
+ * screen is touched. The tilted-tablet button beside it switches the SIXAXIS
+ * on and off (TiltSensor: tilting the tablet tilts the game's pad); it is on
+ * by default, and only while the pad is on screen.
  *
  * Every change goes to the game as one state (HSActivity.nativeTouchPad):
  * CELL_PAD_CTRL_* bits and the two sticks; cellPad merges it into port 0.
@@ -35,6 +37,7 @@ public class TouchControls extends View {
             L2 = 256, R2 = 512, L1 = 1024, R1 = 2048, TRIANGLE = 4096, CIRCLE = 8192, CROSS = 16384,
             SQUARE = 32768;
     private static final int TOGGLE = 1 << 20;   /* not a pad button: hides or shows the pad */
+    private static final int TILT = 1 << 21;     /* not a pad button: the SIXAXIS on or off */
 
     private static final int SHAPE_ROUND = 0, SHAPE_PILL = 1, SHAPE_DPAD = 2;
 
@@ -72,7 +75,9 @@ public class TouchControls extends View {
     }
 
     private final Btn[] btns;
-    private final Btn toggle;
+    private final Btn toggle, tiltBtn;
+    private TiltSensor tilt;
+    private boolean tiltOn;
     private final Stick left = new Stick(true), right = new Stick(false);
     private final SparseIntArray held = new SparseIntArray();   /* pointer -> bits */
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -104,6 +109,8 @@ public class TouchControls extends View {
             new Btn(LEFT, SHAPE_DPAD, "", white), new Btn(RIGHT, SHAPE_DPAD, "", white),
         };
         toggle = new Btn(TOGGLE, SHAPE_ROUND, "", white);
+        tiltBtn = new Btn(TILT, SHAPE_ROUND, "", white);
+        tiltOn = prefs.getBoolean("tilt", true);
         line.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
         text.setFakeBoldText(true);
@@ -115,6 +122,23 @@ public class TouchControls extends View {
         if (autoHidden || hidden) return;
         autoHidden = true;
         releaseAll();
+        updateTilt();
+    }
+
+    /** The tablet's tilt sensor, switched by the tilt button (null: none). */
+    public void setTilt(TiltSensor t) {
+        tilt = t != null && t.available() ? t : null;
+        updateTilt();
+    }
+
+    /** Tilt counts while its button is on and the pad is on screen. */
+    private void updateTilt() {
+        if (tilt == null) return;
+        try {
+            tilt.setEnabled(tiltOn && showing());
+        } catch (UnsatisfiedLinkError ignored) {
+            /* libmain.so failed to load: SDL shows its own error. */
+        }
     }
 
     @Override
@@ -142,6 +166,7 @@ public class TouchControls extends View {
         place(btns[9], w / 2f + 110 * d, 26 * d, sw, sh);   /* START */
         place(btns[10], w / 2f, 62 * d, sw * 0.9f, sh);     /* MENU */
         place(toggle, w / 2f, 26 * d, 15 * d, 15 * d);
+        place(tiltBtn, w / 2f + 52 * d, 26 * d, 15 * d, 15 * d);
 
         float dx = 112 * d, dy = h - 330 * d, arm = 33 * d, half = 20 * d;
         place(btns[11], dx, dy - arm, half, half);
@@ -179,11 +204,20 @@ public class TouchControls extends View {
                 autoHidden = false;
                 prefs.edit().putBoolean("hidden", hidden).apply();
                 releaseAll();
+                updateTilt();
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 invalidate();
                 return true;
             }
-            if (autoHidden) { autoHidden = false; invalidate(); return true; }
+            if (tilt != null && showing() && tiltBtn.hit(x, y, 1.6f)) {
+                tiltOn = !tiltOn;   /* switched on, the tablet's position now is level */
+                prefs.edit().putBoolean("tilt", tiltOn).apply();
+                updateTilt();
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                invalidate();
+                return true;
+            }
+            if (autoHidden) { autoHidden = false; updateTilt(); invalidate(); return true; }
             if (hidden) return action != MotionEvent.ACTION_DOWN;
             int bits = hitBits(x, y);
             if (bits != 0) {
@@ -281,6 +315,7 @@ public class TouchControls extends View {
     protected void onDraw(Canvas c) {
         drawToggle(c);
         if (!showing()) return;
+        if (tilt != null) drawTilt(c);
         int bits = sentBits < 0 ? 0 : sentBits;
         drawStick(c, left);
         drawStick(c, right);
@@ -302,6 +337,28 @@ public class TouchControls extends View {
         fill.setAlpha(alpha(showing() ? 0.9f : 0.5f));
         c.drawCircle(toggle.cx - o, toggle.cy, r, fill);
         c.drawCircle(toggle.cx + o, toggle.cy, r, fill);
+    }
+
+    /** A tablet leaning to one side: solid while tilt is on. */
+    private void drawTilt(Canvas c) {
+        fill.setColor(Color.BLACK);
+        fill.setAlpha(alpha(0.35f));
+        c.drawCircle(tiltBtn.cx, tiltBtn.cy, tiltBtn.rx, fill);
+        line.setColor(Color.WHITE);
+        line.setAlpha(alpha(tiltOn ? 0.9f : 0.45f));
+        c.drawCircle(tiltBtn.cx, tiltBtn.cy, tiltBtn.rx, line);
+        float hw = tiltBtn.rx * 0.55f, hh = tiltBtn.rx * 0.36f;
+        c.save();
+        c.rotate(-20f, tiltBtn.cx, tiltBtn.cy);
+        RectF r = new RectF(tiltBtn.cx - hw, tiltBtn.cy - hh, tiltBtn.cx + hw, tiltBtn.cy + hh);
+        if (tiltOn) {
+            fill.setColor(Color.WHITE);
+            fill.setAlpha(alpha(0.9f));
+            c.drawRoundRect(r, hh * 0.4f, hh * 0.4f, fill);
+        } else {
+            c.drawRoundRect(r, hh * 0.4f, hh * 0.4f, line);
+        }
+        c.restore();
     }
 
     private void drawStick(Canvas c, Stick s) {

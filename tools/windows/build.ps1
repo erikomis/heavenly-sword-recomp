@@ -109,7 +109,7 @@ try {
         $py = Get-Command python -ErrorAction SilentlyContinue
         if ($py) {
             $optDir = Join-Path $CacheDir "lift_opt\$TitleId"
-            $passes = if ($env:HS_LIFT_OPT_PASSES) { $env:HS_LIFT_OPT_PASSES } else { "drain,so,cr,noalias,nan,tail" }
+            $passes = if ($env:HS_LIFT_OPT_PASSES) { $env:HS_LIFT_OPT_PASSES } else { "drain,so,cr,noalias,nan,tail,cs" }
             Write-Host "windows build: lift_opt $RecompDir -> $optDir"
             & $py.Source -I (Join-Path $HsRoot "tools\lift_opt.py") $RecompDir $optDir --passes $passes -j 1
             if ($LASTEXITCODE -ne 0) { throw "lift_opt.py failed (exit $LASTEXITCODE)" }

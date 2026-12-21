@@ -458,6 +458,12 @@ static void* place_loop(void*)
                 else { set = &s_fast_cpus; why = "audio mixer"; }
                 setpriority(PRIO_PROCESS, tid, -16);
             }
+            else if (!strncmp(comm, "ppu FMOD", 8)) {
+                /* Keep FMOD's PPU mixer/stream threads at audio priority too. */
+                setpriority(PRIO_PROCESS, tid, -16);
+                if (ndone < MAXT) done[ndone++] = tid;
+                continue;
+            }
             else if (tid == s_main_tid || tid == s_rsx_tid || !strncmp(comm, "spurs pm", 8)) {
                 set = &s_fast_cpus; why = "frame path";
             }
@@ -521,6 +527,22 @@ Java_io_github_heavenlyswordrecomp_HSActivity_nativeTouchPad(JNIEnv*, jclass, ji
     if (buttons && !s_said.exchange(true))
         printf("[touch] on-screen pad: first press (buttons 0x%04X)\n", (unsigned)buttons);
     ps3_pad_touch_set((uint32_t)buttons, (uint32_t)axes);
+}
+
+/* Tilt: the tablet's gravity sensor as the SIXAXIS (TiltSensor.java). The
+ * game reads it where a DS3 is tilted: the camera pan on the bridge, Kai's
+ * arrow aftertouch, the cannons. Readings in DS3 units, 512 the centre. */
+extern "C" void ps3_pad_tilt_set(int on, uint32_t x, uint32_t y, uint32_t z, uint32_t g);
+
+extern "C" JNIEXPORT void JNICALL
+Java_io_github_heavenlyswordrecomp_HSActivity_nativeTilt(JNIEnv*, jclass, jboolean on,
+                                                         jint x, jint y, jint z, jint g)
+{
+    static std::atomic<int> s_said{-1};
+    const int now = on ? 1 : 0;
+    if (s_said.exchange(now) != now)
+        printf("[tilt] tablet tilt as the SIXAXIS: %s\n", now ? "on" : "off");
+    ps3_pad_tilt_set(now, (uint32_t)x, (uint32_t)y, (uint32_t)z, (uint32_t)g);
 }
 
 static void set_default(const char* name, const std::string& value)
@@ -626,6 +648,9 @@ void hs_android_setup(int* argc, char*** argv)
     set_default("SPU_SPIN_WATCH", "0");
     set_default("SPU_DMA_REPEAT_LIMIT", "0");
     set_default("SPU_RECENT_PC", "0");
+    /* Spread full texture rehashes over 32 frames instead of 8 (sparse hash
+     * still runs every frame and catches dynamic uploads immediately). */
+    set_default("PS3RECOMP_ENG_TEXHASH_EVERY", "32");
     /* Short lock-line spin (~5 us) before futex park: keeps contended SPU
      * GETLLAR/PUTLLC handoffs snappy without wasting cores. (SPU_LOCKLINE_WFE=1
      * regressed to 38% CPU in simpleperf because 256 x <=100 us WFE waits

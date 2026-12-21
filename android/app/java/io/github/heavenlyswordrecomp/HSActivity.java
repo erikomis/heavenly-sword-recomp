@@ -19,8 +19,11 @@ import org.libsdl.app.SDLActivity;
 public class HSActivity extends SDLActivity {
     /** The on-screen pad's state, to cellPad's port 0 (port/hs_android.cpp). */
     static native void nativeTouchPad(int buttons, int axes);
+    /** The tablet's tilt as the SIXAXIS, in DS3 units (port/hs_android.cpp). */
+    static native void nativeTilt(boolean on, int x, int y, int z, int g);
 
     private TouchControls touch;
+    private TiltSensor tilt;
 
     @Override
     protected String[] getLibraries() {
@@ -39,6 +42,25 @@ public class HSActivity extends SDLActivity {
                                   number(env.get("HS_TOUCH_OPACITY"), 0.8f, 0.1f, 1f));
         mLayout.addView(touch, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                                                           ViewGroup.LayoutParams.MATCH_PARENT));
+        /* HS_TILT=0: no tilt button; HS_TILT_GAIN, HS_TILT_INVERT_X/Z: TiltSensor. */
+        if (!"0".equals(env.get("HS_TILT"))) {
+            tilt = new TiltSensor(this, number(env.get("HS_TILT_GAIN"), 1.5f, 0.5f, 4f),
+                                  "1".equals(env.get("HS_TILT_INVERT_X")),
+                                  "1".equals(env.get("HS_TILT_INVERT_Z")));
+            touch.setTilt(tilt);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (tilt != null) tilt.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (tilt != null) tilt.onPause();
+        super.onPause();
     }
 
     private static boolean fromGamepad(InputDevice dev, int source) {
