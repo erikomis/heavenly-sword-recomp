@@ -1366,7 +1366,7 @@ index da9c5928..a5c7c025 100644
  static inline void ps3_thread_name(const char* fmt, ...) { (void)fmt; }
  #endif
 diff --git a/libs/audio/cellAudio.c b/libs/audio/cellAudio.c
-index a21adb80..2aa8c828 100644
+index a21adb80..8f3c5a78 100644
 --- a/libs/audio/cellAudio.c
 +++ b/libs/audio/cellAudio.c
 @@ -102,6 +102,9 @@ extern uint32_t sys_event_queue_create_direct(uint64_t key, int32_t size);
@@ -1379,7 +1379,17 @@ index a21adb80..2aa8c828 100644
    typedef pthread_t thread_t;
    typedef pthread_mutex_t mutex_t;
    #define mutex_init(m)    pthread_mutex_init(m, NULL)
-@@ -167,6 +170,45 @@ static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
+@@ -147,9 +150,7 @@ static u64            s_audio_start_us = 0;
+ 
+ /* Mixing thread */
+ static unsigned long long g_audio_dropped;   /* frames the device had no room for */
+-#ifdef _WIN32
+ static unsigned g_audio_holes[CELL_AUDIO_PORT_MAX];   /* AUDIO_RATE: empty blocks right after a block with sound */
+-#endif
+ static volatile int  s_mix_thread_running = 0;
+ static thread_t      s_mix_thread;
+ #ifndef _WIN32
+@@ -167,6 +168,45 @@ static float s_mix_buffer[CELL_AUDIO_BLOCK_SAMPLES * 2];
   * Host audio output backend
   * -----------------------------------------------------------------------*/
  
@@ -1425,8 +1435,17 @@ index a21adb80..2aa8c828 100644
  #if AUDIO_BACKEND_SDL2
  
  static SDL_AudioDeviceID s_sdl_audio_dev = 0;
-@@ -188,7 +230,34 @@ static int audio_backend_init(void)
+@@ -185,16 +225,62 @@ static int audio_backend_init(void)
+     want.freq     = CELL_AUDIO_SAMPLE_RATE;
+     want.format   = AUDIO_F32SYS;
+     want.channels = 2;
++#ifdef __ANDROID__
++    /* Android AAudio pulls larger bursts than CoreAudio; 512 frames (10.67 ms)
++     * avoids micro-underruns under heavy battle CPU load. */
++    want.samples  = CELL_AUDIO_BLOCK_SAMPLES * 2;
++#else
      want.samples  = CELL_AUDIO_BLOCK_SAMPLES;
++#endif
      want.callback = NULL; /* We'll use SDL_QueueAudio */
  
 -    s_sdl_audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
@@ -1461,7 +1480,26 @@ index a21adb80..2aa8c828 100644
      if (s_sdl_audio_dev == 0) {
          printf("[cellAudio] SDL_OpenAudioDevice failed: %s\n", SDL_GetError());
          return -1;
-@@ -208,9 +277,20 @@ static void audio_backend_shutdown(void)
+     }
+ 
+     SDL_PauseAudioDevice(s_sdl_audio_dev, 0); /* Start playback */
++    /* AUDIO_ELASTIC=<blocks>: pre-fill SDL's queue with silence once at open
++     * so AAudio starts with a cushion (e.g. 8 blocks = 43 ms for AUDIO_ELASTIC=16)
++     * WITHOUT burst-draining the guest's 8-block FMOD ring buffer. */
++    {
++        const char* e = getenv("AUDIO_ELASTIC");
++        const int eb = e && *e ? atoi(e) : 0;
++        if (eb > (int)AUDIO_PACE_QUEUE_HI_BLOCKS && eb <= 64) {
++            const u32 pre = (u32)(eb / 2);
++            static const float zero[CELL_AUDIO_BLOCK_SAMPLES * 2] = { 0 };
++            for (u32 i = 0; i < pre; i++)
++                SDL_QueueAudio(s_sdl_audio_dev, zero, sizeof zero);
++        }
++    }
+     return 0;
+ }
+ 
+@@ -208,9 +294,20 @@ static void audio_backend_shutdown(void)
  
  static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
  {
@@ -1483,7 +1521,7 @@ index a21adb80..2aa8c828 100644
      }
  }
  
-@@ -382,15 +462,18 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
+@@ -382,15 +479,18 @@ static void audio_backend_submit(const float* stereo_samples, u32 num_samples)
      BYTE* buf = NULL;
      HRESULT hr = s_wasapi_render->lpVtbl->GetBuffer(s_wasapi_render, num_samples, &buf);
      if (SUCCEEDED(hr) && buf) {
@@ -1511,7 +1549,23 @@ index a21adb80..2aa8c828 100644
      }
  }
  
-@@ -518,6 +601,20 @@ static void audio_mix_one_block(void)
+@@ -497,7 +597,6 @@ static void audio_mix_one_block(void)
+                         p, (unsigned long long)port->read_index, block_idx, map);
+             } } }
+ 
+-#ifdef _WIN32   /* reported by the Windows mix thread's AUDIO_RATE */
+         /* AUDIO_RATE: a block with nothing in it right after one with sound is a hole, the guest's audio engine late
+          * with it (what the mix then plays is a click or a gap, whatever the device does). */
+         { static int hole_on = -1; static u32 prev_nz[CELL_AUDIO_PORT_MAX];
+@@ -506,7 +605,6 @@ static void audio_mix_one_block(void)
+             for (u32 s2 = 0; s2 < CELL_AUDIO_BLOCK_SAMPLES * nch; s2 += 2) if (src[s2] != 0.0f) { nz = 1; break; }
+             if (!nz && prev_nz[p]) g_audio_holes[p]++;
+             prev_nz[p] = nz; } }
+-#endif
+ 
+         for (u32 s = 0; s < CELL_AUDIO_BLOCK_SAMPLES; s++) {
+             float left, right;
+@@ -518,6 +616,20 @@ static void audio_mix_one_block(void)
                  left = right = ld_be_f32(&src[s]) * level;
              }
  
@@ -1532,7 +1586,7 @@ index a21adb80..2aa8c828 100644
              /* If 7.1, mix center and other channels into stereo */
              if (nch == 8) {
                  float center = ld_be_f32(&src[s * 8 + 2]) * level * 0.707f;
-@@ -533,6 +630,24 @@ static void audio_mix_one_block(void)
+@@ -533,6 +645,24 @@ static void audio_mix_one_block(void)
              s_mix_buffer[s * 2 + 0] += left;
              s_mix_buffer[s * 2 + 1] += right;
          }
@@ -1557,7 +1611,7 @@ index a21adb80..2aa8c828 100644
  
          /* Firmware clears a ring-buffer block after consuming it. Besides
           * preventing stale PCM from replaying when a producer stalls, the
-@@ -549,6 +664,14 @@ static void audio_mix_one_block(void)
+@@ -549,6 +679,14 @@ static void audio_mix_one_block(void)
  
      mutex_unlock(&s_audio_mutex);
  
@@ -1572,7 +1626,7 @@ index a21adb80..2aa8c828 100644
      /* Clip to [-1.0, 1.0] */
      for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
          if (s_mix_buffer[i] > 1.0f) s_mix_buffer[i] = 1.0f;
-@@ -683,8 +806,32 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
+@@ -683,8 +821,30 @@ static unsigned __stdcall audio_mix_thread_func(void* arg)
  static void* audio_mix_thread_func(void* arg)
  {
      (void)arg;
@@ -1584,44 +1638,80 @@ index a21adb80..2aa8c828 100644
 +#endif
      printf("[cellAudio] Mixing thread started\n");
  
-+    /* AUDIO_ELASTIC=<blocks>: extra queue slack (in 5.33 ms blocks) for hosts
-+     * whose audio backend pulls larger bursts (e.g. Android AAudio with
-+     * AUDIO_ELASTIC=16 keeps ~8-16 blocks queued so scheduler jitter does not
-+     * cause audible crackles/dropouts). 0 or unset keeps the default 2..6. */
-+    u32 elastic_lo = AUDIO_PACE_QUEUE_LO_BLOCKS;
++    /* AUDIO_ELASTIC=<blocks>: widens the high-water mark (default 6 -> eb) so
++     * the silence cushion pre-queued at device open is kept instead of skipped,
++     * while keeping the low-water floor at AUDIO_PACE_QUEUE_LO_BLOCKS (2) so
++     * the mix thread NEVER burst-drains the guest's 8-block FMOD ring buffer
++     * faster than 187.5 blocks/s. */
 +    u32 elastic_hi = AUDIO_PACE_QUEUE_HI_BLOCKS;
 +    {
 +        const char* e = getenv("AUDIO_ELASTIC");
 +        const int eb = e && *e ? atoi(e) : 0;
 +        if (eb > (int)AUDIO_PACE_QUEUE_HI_BLOCKS && eb <= 64) {
 +            elastic_hi = (u32)eb;
-+            elastic_lo = (u32)(eb / 2);
-+            if (elastic_lo < AUDIO_PACE_QUEUE_LO_BLOCKS) elastic_lo = AUDIO_PACE_QUEUE_LO_BLOCKS;
-+            printf("[cellAudio] AUDIO_ELASTIC=%d: queue window %u..%u blocks (%.0f..%.0f ms)\n",
-+                   eb, elastic_lo, elastic_hi, elastic_lo * 5.333, elastic_hi * 5.333);
++            printf("[cellAudio] AUDIO_ELASTIC=%d: pre-buffered %u blocks, hi=%u blocks (%.0f ms)\n",
++                   eb, (u32)(eb / 2), elastic_hi, elastic_hi * 5.333);
 +        }
 +    }
 +
      /* One block per guest audio period on the monotonic clock, the device's
       * queue only guarding against the drift between its clock and ours
       * (audio_pace.h). A fixed sleep after each block left the rate to the
-@@ -710,7 +857,15 @@ static void* audio_mix_thread_func(void* arg)
+@@ -700,6 +860,8 @@ static void* audio_mix_thread_func(void* arg)
+     audio_pace_init(&pacer, now_ns);
+ 
+     unsigned long blocks = 0; float peak = 0.0f;
++    uint64_t rate_t0 = now_ns;
++    unsigned rate_n = 0, rate_z = 0, rate_skips = 0, rate_underruns = 0;
+     while (s_mix_thread_running) {
+         clock_gettime(CLOCK_MONOTONIC, &clock);
+         now_ns = (uint64_t)clock.tv_sec * ns_per_second + (uint64_t)clock.tv_nsec;
+@@ -710,7 +872,14 @@ static void* audio_mix_thread_func(void* arg)
          const u32 queued_blocks = has_device
              ? audio_backend_queued_samples() / CELL_AUDIO_BLOCK_SAMPLES : 0;
  
 -        const audio_pace_decision dec = audio_pace_decide(&pacer, now_ns, queued_blocks, has_device != 0);
-+        /* Map queued_blocks into audio_pace_decide's [LO..HI] window when
-+         * AUDIO_ELASTIC widens it, preserving the exact pacing state machine. */
++        /* Only map the upper bound to elastic_hi; keep real queued_blocks for
++         * the < LO_BLOCKS (2) underrun guard so we never burst-drain FMOD. */
 +        u32 eff_blocks = queued_blocks;
 +        if (elastic_hi > AUDIO_PACE_QUEUE_HI_BLOCKS) {
-+            if (queued_blocks < elastic_lo) eff_blocks = 0;
-+            else if (queued_blocks >= elastic_hi) eff_blocks = AUDIO_PACE_QUEUE_HI_BLOCKS;
-+            else eff_blocks = AUDIO_PACE_QUEUE_LO_BLOCKS;
++            if (queued_blocks >= elastic_hi) eff_blocks = AUDIO_PACE_QUEUE_HI_BLOCKS;
++            else if (queued_blocks >= AUDIO_PACE_QUEUE_LO_BLOCKS) eff_blocks = AUDIO_PACE_QUEUE_LO_BLOCKS;
 +        }
 +        const audio_pace_decision dec = audio_pace_decide(&pacer, now_ns, eff_blocks, has_device != 0);
  
          if (dec.action == AUDIO_PACE_ACTION_SLEEP) {
  #if defined(__linux__)
+@@ -727,12 +896,28 @@ static void* audio_mix_thread_func(void* arg)
+ #endif
+             continue;
+         }
+-        if (dec.action == AUDIO_PACE_ACTION_SKIP) continue;   /* the queue is at HI */
++        if (dec.action == AUDIO_PACE_ACTION_SKIP) { rate_skips++; continue; }   /* the queue is at HI */
++        if (has_device && blocks > 64 && queued_blocks == 0) rate_underruns++;
+ 
+         audio_mix_one_block();
+         audio_dump_mix();
+         audio_backend_submit(s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES);
+         audio_notify_event_queues();
++        /* AUDIO_RATE=1: every 5 s, mix rate, silence %, queue depth, underruns and FMOD holes. */
++        { static int rate_on = -1; if (rate_on < 0) rate_on = getenv("AUDIO_RATE") ? 1 : 0;
++          if (rate_on) {
++              rate_n++;
++              int nz = 0; for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) if (s_mix_buffer[i] != 0.0f) { nz = 1; break; }
++              if (!nz) rate_z++;
++              if (now_ns - rate_t0 >= 5000000000ull) {
++                  fprintf(stderr, "[audio-rate] %.1f blocks/s (real 187.5), silent %.1f%%, q=%u blk, skips %u, underruns %u, holes %u+%u\n",
++                          rate_n * 1e9 / (double)(now_ns - rate_t0), rate_n ? 100.0 * rate_z / rate_n : 0.0,
++                          queued_blocks, rate_skips, rate_underruns, g_audio_holes[0], g_audio_holes[1]);
++                  g_audio_holes[0] = g_audio_holes[1] = 0;
++                  rate_n = rate_z = rate_skips = rate_underruns = 0;
++                  rate_t0 = now_ns;
++              }
++          } }
+         /* AUDIO_PEAK=1: the loudest sample of every second of mixed output (187.5 blocks of 256). */
+         { static int pk_on = -1; if (pk_on < 0) pk_on = getenv("AUDIO_PEAK") ? 1 : 0;
+           if (pk_on) {
 diff --git a/libs/audio/tests/test_audio_volume.c b/libs/audio/tests/test_audio_volume.c
 new file mode 100644
 index 00000000..ab2a2383
@@ -23594,7 +23684,7 @@ index c89245ac..c57c790d 100644
  VMX_FUN(vmx_vlogefp, log2f(f), 0, 1)
  VMX_FUN(vmx_vrfin, nearbyintf(f), 0, 2)      /* host default rounding: to nearest even */
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 623f285b..94c5688b 100644
+index 623f285b..eb4f4816 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -40,6 +40,8 @@
@@ -23662,7 +23752,37 @@ index 623f285b..94c5688b 100644
      if (s_halt) spu_halt(ctx);
  }
  
-@@ -1193,6 +1244,32 @@ void spu_ch_wake(spu_context* ctx)
+@@ -775,15 +826,20 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+         /* A GETLLAR re-issued millions of times on one line is an SPU spin-wait
+          * that nobody is releasing (a ticket lock, a counter barrier). Say so
+          * once per line with the line's head, so the stuck word is visible
+-         * without a per-function probe. */
+-        { static SPU_THREAD_LOCAL uint32_t t_ea; static SPU_THREAD_LOCAL unsigned long t_n;
+-          if (ea != t_ea) { t_ea = ea; t_n = 0; }
+-          else if (++t_n == 4000000) {
+-              const uint8_t* m = vm_base + ea;
+-              fprintf(stderr, "[spu-spin] img=%d pc=0x%05X lr=0x%05X GETLLAR ea=0x%08X x4M; line:"
+-                              " %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X\n",
+-                      ctx->image_id, (unsigned)(ctx->pc & SPU_LS_MASK), ctx->gpr[0]._u32[0] & SPU_LS_MASK, ea,
+-                      m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7], m[8],m[9],m[10],m[11], m[12],m[13],m[14],m[15]);
++         * without a per-function probe. SPU_SPIN_WATCH=0 skips the TLS lookups
++         * on dlopen'd Android libraries where every __thread hits __tlsdesc_dynamic. */
++        { static int s_sw = -1;
++          if (s_sw < 0) { const char* e = getenv("SPU_SPIN_WATCH"); s_sw = !(e && e[0] == '0'); }
++          if (s_sw) {
++              static SPU_THREAD_LOCAL uint32_t t_ea; static SPU_THREAD_LOCAL unsigned long t_n;
++              if (ea != t_ea) { t_ea = ea; t_n = 0; }
++              else if (++t_n == 4000000) {
++                  const uint8_t* m = vm_base + ea;
++                  fprintf(stderr, "[spu-spin] img=%d pc=0x%05X lr=0x%05X GETLLAR ea=0x%08X x4M; line:"
++                                  " %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X %02X%02X%02X%02X\n",
++                          ctx->image_id, (unsigned)(ctx->pc & SPU_LS_MASK), ctx->gpr[0]._u32[0] & SPU_LS_MASK, ea,
++                          m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7], m[8],m[9],m[10],m[11], m[12],m[13],m[14],m[15]);
++              }
+           } }
+         if (!llar_fast) spu_lockline_unlock();
+         /* SPU_LLARWATCH=<hex EA>: every GETLLAR of that line, with the LSA it
+@@ -1193,6 +1249,32 @@ void spu_ch_wake(spu_context* ctx)
      WakeAllConditionVariable((CONDITION_VARIABLE*)&ctx->ch_wait_cv);
  }
  
@@ -23695,7 +23815,7 @@ index 623f285b..94c5688b 100644
  /* PS3_FTRACE: when this SPU thread last left a blocking wait. The time between
   * two waits is a busy span, tagged with the lifted image and the SPURS workload
   * id the kernel keeps at LS 0x1DC (SpursKernelContext.wklCurrentId) when it
-@@ -2331,6 +2408,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
+@@ -2331,6 +2413,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
                  (unsigned)bits, wobj); }
  }
  
@@ -23742,7 +23862,7 @@ index 623f285b..94c5688b 100644
  void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by the pure interpreter (spu_interp.c) */
  {
      uint32_t raw = ctx->gpr[3]._u32[0];
-@@ -2449,16 +2566,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2449,16 +2571,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
              extern void spu_taskset_parked_add(uint32_t, uint32_t, uint32_t);
              extern void spu_taskset_parked_del(uint32_t, uint32_t);
              extern int spu_taskset_consume_wake(uint32_t);
@@ -23787,7 +23907,7 @@ index 623f285b..94c5688b 100644
              spu_ef_deliver_owed(ctx, wobj);
          }
          ctx->gpr[3]._u32[0] = 0;
-@@ -2969,6 +3113,15 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2969,6 +3118,15 @@ void spu_indirect_branch(spu_context* ctx)
                if (PS3_LOG_FIRST(_n, 8))
                    fprintf(stderr, "[spu] img=%d interpreting unlifted LS 0x%05X "
                            "(runtime-loaded code)\n", ctx->image_id, p);
@@ -23804,7 +23924,7 @@ index 623f285b..94c5688b 100644
                return;
            } }
 diff --git a/runtime/spu/spu_coherency.c b/runtime/spu/spu_coherency.c
-index 2d3d93a4..ea2934f3 100644
+index 2d3d93a4..f740f601 100644
 --- a/runtime/spu/spu_coherency.c
 +++ b/runtime/spu/spu_coherency.c
 @@ -71,6 +71,7 @@ void spu_lockline_lock(void)   { while (atomic_flag_test_and_set_explicit(&g_loc
@@ -23815,7 +23935,7 @@ index 2d3d93a4..ea2934f3 100644
  #include <time.h>
  /* Every SPU reservation and every PPU coherent store takes this one lock, so
   * it is acquired very often and held very briefly (a line copy and a short
-@@ -103,8 +104,65 @@ static inline void spu_lockline_relax(void)
+@@ -103,8 +104,89 @@ static inline void spu_lockline_relax(void)
      __builtin_ia32_pause();
  #endif
  }
@@ -23837,10 +23957,14 @@ index 2d3d93a4..ea2934f3 100644
 +static _Atomic int g_ll_word;          /* 0 free, 1 held, 2 held with sleepers */
 +static int s_ll_futex = -1;            /* -1 unresolved, 0 mutex, 1 futex */
 +static unsigned s_ll_spin = 2048;
++static int s_ll_wfe = 0;               /* SPU_LOCKLINE_WFE=1: ARM64 ldaxr+wfe */
 +static __attribute__((noinline, cold)) int spu_lockline_mode_init(void)
 +{
 +    const char* e = getenv("SPU_LOCKLINE_FUTEX");
 +    const int on = e && e[0] == '1';
++    const char* w = getenv("SPU_LOCKLINE_WFE");
++    s_ll_wfe = (w && w[0] == '1') ? 1 : 0;
++    if (s_ll_wfe) s_ll_spin = 256;
 +    const char* s = getenv("SPU_LOCKLINE_SPIN");
 +    if (s && atoi(s) > 0) s_ll_spin = (unsigned)atoi(s);
 +    __atomic_store_n(&s_ll_futex, on, __ATOMIC_RELAXED);
@@ -23853,6 +23977,26 @@ index 2d3d93a4..ea2934f3 100644
 +}
 +static __attribute__((noinline)) void spu_lockline_futex_slow(void)
 +{
++#if defined(__aarch64__)
++    if (s_ll_wfe) {
++        for (unsigned i = 0; i < s_ll_spin; ++i) {
++            int v;
++            __asm__ __volatile__("ldaxr %w0, [%1]" : "=&r"(v) : "r"(&g_ll_word) : "memory");
++            if (v != 0) {
++                __asm__ __volatile__("wfe" ::: "memory");
++                continue;
++            }
++            __asm__ __volatile__("clrex" ::: "memory");
++            int z = 0;
++            if (atomic_compare_exchange_weak_explicit(&g_ll_word, &z, 1, memory_order_acquire,
++                                                      memory_order_relaxed))
++                return;
++        }
++        while (atomic_exchange_explicit(&g_ll_word, 2, memory_order_acquire) != 0)
++            syscall(SYS_futex, &g_ll_word, FUTEX_WAIT_PRIVATE, 2, NULL, NULL, 0);
++        return;
++    }
++#endif
 +    for (unsigned i = 0; i < s_ll_spin; ++i) {
 +        spu_lockline_relax();
 +        if (atomic_load_explicit(&g_ll_word, memory_order_relaxed) == 0) {
@@ -23881,7 +24025,7 @@ index 2d3d93a4..ea2934f3 100644
      if (!pthread_mutex_trylock(&g_lockline)) return;
      const uint64_t give_up = spu_lockline_now_ns() + 20000u;
      for (unsigned backoff = 16;; backoff = backoff < 1024u ? backoff * 2u : backoff) {
-@@ -114,7 +172,17 @@ void spu_lockline_lock(void)
+@@ -114,7 +196,17 @@ void spu_lockline_lock(void)
      }
      if (pthread_mutex_lock(&g_lockline)) abort();
  }
@@ -23900,7 +24044,7 @@ index 2d3d93a4..ea2934f3 100644
  #endif
  
  /* ===========================================================================
-@@ -505,6 +573,43 @@ void spu_coh_notify_write(uint32_t ea)
+@@ -505,6 +597,43 @@ void spu_coh_notify_write(uint32_t ea)
      }
  }
  
@@ -23958,7 +24102,7 @@ index 55a2cbe0..1cb00249 100644
   * write does not cost it its reservation on hardware. */
  void spu_coh_notify_write_except(uint32_t ea, const void* self);
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
-index b68b18e8..2ecbeea7 100644
+index b68b18e8..03cb2258 100644
 --- a/runtime/spu/spu_dma.h
 +++ b/runtime/spu/spu_dma.h
 @@ -30,6 +30,8 @@ extern "C" {
@@ -23982,6 +24126,51 @@ index b68b18e8..2ecbeea7 100644
            if (malformed) {
                static int _n = 0;
                if (PS3_LOG_FIRST(_n, 8))
+@@ -1390,21 +1395,25 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+      * count-only rule halted a healthy job and wedged the frame. Halt only once
+      * the repeats have also lasted SPU_DMA_REPEAT_SECS (default 30) of wall
+      * time. Below that, back off 1 ms per repeat rather than spinning. */
+-    /* One thread-local object: every Darwin TLV access is a call, and this
+-     * runs on every MFC command. */
+-    { static SPU_THREAD_LOCAL struct { uint32_t last_ea, last_lsa, rep; unsigned long long since; } t_rep;
++    /* One thread-local object: every Darwin TLV / Android TLSDESC access is a
++     * call, and this runs on every MFC command. SPU_DMA_REPEAT_LIMIT=0 disables
++     * the watchdog so healthy titles skip the TLS lookup entirely. */
++    { static int s_rep_init = 0;
++      static uint32_t s_limit = 0; static unsigned long long s_secs, s_backoff_ms;
++      extern unsigned long long ps3_ms_now(void);
++      if (!s_rep_init) { const char* e = getenv("SPU_DMA_REPEAT_LIMIT");
++                         s_limit = e ? (uint32_t)strtoul(e, 0, 0) : 256u;
++                         e = getenv("SPU_DMA_REPEAT_SECS");
++                         s_secs = e ? strtoull(e, 0, 0) : 30u;
++                         e = getenv("SPU_DMA_REPEAT_BACKOFF_MS");
++                         s_backoff_ms = e ? strtoull(e, 0, 0) : 2u;
++                         s_rep_init = 1; }
++      if (s_limit) {
++      static SPU_THREAD_LOCAL struct { uint32_t last_ea, last_lsa, rep; unsigned long long since; } t_rep;
+ #define s_last_ea  t_rep.last_ea
+ #define s_last_lsa t_rep.last_lsa
+ #define s_rep      t_rep.rep
+ #define s_since    t_rep.since
+-      static uint32_t s_limit = 0; static unsigned long long s_secs, s_backoff_ms;
+-      extern unsigned long long ps3_ms_now(void);
+-      if (!s_limit) { const char* e = getenv("SPU_DMA_REPEAT_LIMIT");
+-                      s_limit = e ? (uint32_t)strtoul(e, 0, 0) : 256u;
+-                      e = getenv("SPU_DMA_REPEAT_SECS");
+-                      s_secs = e ? strtoull(e, 0, 0) : 30u;
+-                      e = getenv("SPU_DMA_REPEAT_BACKOFF_MS");
+-                      s_backoff_ms = e ? strtoull(e, 0, 0) : 2u; }
+       /* SPU_DMA_REPEAT_LOG=<n>: report the first n repeat episodes per
+        * thread as they end (image, pc, transfer, repeats, duration), and a
+        * per-image total every 4096 episodes. Says what a job is polling and
+@@ -1447,6 +1456,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+ #undef s_last_lsa
+ #undef s_rep
+ #undef s_since
++      }
+     }
+ 
+     /* Mark tag as in-progress */
 diff --git a/runtime/spu/spu_helpers.h b/runtime/spu/spu_helpers.h
 index 34c6c75d..78b2eb4e 100644
 --- a/runtime/spu/spu_helpers.h

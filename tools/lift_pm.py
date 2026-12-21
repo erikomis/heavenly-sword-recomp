@@ -20,6 +20,7 @@ tools/r3_layout.py (pm_main, lift_raw). Translated game code: never commit
 what it writes.
 """
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -68,6 +69,10 @@ def main():
                      json.dumps([{"start": a, "end": b} for a, b in functions], indent=2).encode())
     with tempfile.TemporaryDirectory() as temp:
         out = Path(temp)
+        env = dict(os.environ)
+        if env.get("HS_PM_PROMOTE", "1") != "0":
+            env["SPU_LIFT_PROMOTE_REGS"] = "1"
+            env["SPU_LIFT_DEFER_FLOAT"] = "1"
         subprocess.run([sys.executable, str(tk / "tools/spu_lifter.py"), str(dest / "image.bin"),
                         "--base", hex(PM_BASE), "--functions", str(dest / "functions.json"),
                         "--symbol-prefix", "hs_job_pm_", "--return-entries",
@@ -78,7 +83,7 @@ def main():
                         # from 0xA68 to the next lifted entry.
                         "--extra-funcs", "0xA2C",
                         "--output", str(out), "--report", str(out / "lift.json")],
-                       check=True, stdout=subprocess.DEVNULL)
+                       check=True, stdout=subprocess.DEVNULL, env=env)
         for name in ("spu_recomp.c", "spu_recomp.h", "lift.json"):
             content = (out / name).read_bytes()
             content = content.replace(b'"../../runtime/spu/spu_helpers.h"', b'"spu_helpers.h"')

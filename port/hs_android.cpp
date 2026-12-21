@@ -446,7 +446,15 @@ static void* place_loop(void*)
             comm[strcspn(comm, "\n")] = 0;
             const cpu_set_t* set = nullptr;
             const char* why = nullptr;
-            if (!strncmp(comm, "spu FMOD", 8)) { set = &s_slow_cpus; why = "audio mixer"; }
+            if (!strncmp(comm, "spu FMOD", 8)) {
+                /* FMOD's SPU mixer saturates a 2.0 GHz slow core during heavy
+                 * chapter 1 combat (dropping 40-59 audio blocks/s = choppy
+                 * holes). Give it the 6 fast cores by default so battle audio
+                 * stays glitch-free; HS_FMOD_SLOW=1 restores slow-core pinning. */
+                const char* fs = getenv("HS_FMOD_SLOW");
+                if (fs && fs[0] == '1') { set = &s_slow_cpus; why = "audio mixer (slow)"; }
+                else { set = &s_fast_cpus; why = "audio mixer"; }
+            }
             else if (tid == s_main_tid || tid == s_rsx_tid || !strncmp(comm, "spurs pm", 8)) {
                 set = &s_fast_cpus; why = "frame path";
             }
@@ -603,10 +611,18 @@ void hs_android_setup(int* argc, char*** argv)
      * still wake immediately via g_gcm_put_doorbell, while cutting idle
      * scheduler wakeups on mobile big cores. */
     set_default("PS3_FRAMECLOCK_US", "250");
-    /* Skip the per-read TLS spin counters in vm_read8/16/32/64: in a dlopen'd
-     * Android library every TLS access goes through __tlsdesc_dynamic (~1.7%
-     * of the main thread). Override with PPU_HOTREAD=1 when debugging hangs. */
+    /* Skip the per-read TLS spin counters in vm_read8/16/32/64, GETLLAR, and
+     * MFC DMA repeat watchdog: in a dlopen'd Android library every TLS access
+     * goes through __tlsdesc_dynamic (~3% of total CPU). Override to 1 when
+     * debugging hangs. */
     set_default("PPU_HOTREAD", "0");
+    set_default("SPU_SPIN_WATCH", "0");
+    set_default("SPU_DMA_REPEAT_LIMIT", "0");
+    /* ARM64 monitor-based wait (ldaxr + wfe) in spu_lockline_futex_slow:
+     * replaces 2048 hot `yield` (NOP on Cortex-X4/A720) spins on g_ll_word
+     * with a low-power wait that wakes on the unlock store, cutting cache-line
+     * bounce and thermal throttling. */
+    set_default("SPU_LOCKLINE_WFE", "1");
     /* No keyboard on a tablet: SDL controllers only. */
     set_default("PAD_NO_KEYBOARD", "1");
 
