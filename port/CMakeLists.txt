@@ -406,30 +406,41 @@ if(ANDROID)
         target_compile_options(${PROJECT_NAME} PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
         target_compile_options(ps3recomp_runtime PRIVATE -fno-stack-protector -U_FORTIFY_SOURCE)
     endif()
+endif()
 
-    # Profile-guided optimization (tools/android/pgo.sh). The lifted code is
-    # thousands of small functions with no hot spot of its own, so the
-    # compiler's own guesses about which branch is taken and what to inline
-    # are what profile data improves. HS_PGO=generate builds an instrumented
-    # game that writes its counters to the app's files/pgo/; HS_PGO=use builds
-    # with the merged profile HS_PGO_PROFILE (a .profdata). Both cover the
-    # game and the runtime. A profile from another lift or toolkit is used
-    # where it still matches and ignored where it does not.
-    set(HS_PGO "" CACHE STRING "Android PGO: '', generate or use")
+# Profile-guided optimization (tools/android/pgo.sh, tools/windows/pgo.ps1).
+# The lifted code is thousands of small functions with no hot spot of its own,
+# so the compiler's own guesses about which branch is taken and what to inline
+# are what profile data improves. HS_PGO=generate builds an instrumented game
+# that writes its counters to the app's files/pgo/ (Windows: cache/pgo/raw/);
+# HS_PGO=use builds with the merged profile HS_PGO_PROFILE (a .profdata). Both
+# cover the game and the runtime. A profile from another lift or toolkit is
+# used where it still matches and ignored where it does not.
+if(ANDROID OR (WIN32 AND MSVC))
+    set(HS_PGO "" CACHE STRING "PGO: '', generate or use")
     set(HS_PGO_PROFILE "" CACHE FILEPATH "Merged .profdata for HS_PGO=use")
     if(HS_PGO STREQUAL "generate")
         foreach(t ${PROJECT_NAME} ps3recomp_runtime)
             target_compile_options(${t} PRIVATE -fprofile-generate)
         endforeach()
         target_compile_definitions(${PROJECT_NAME} PRIVATE HS_PGO_GENERATE=1)
-        target_link_options(${PROJECT_NAME} PRIVATE -fprofile-generate)
+        if(WIN32)
+            # lld-link is called directly: it needs the folder of the runtime
+            # that the objects name (clang_rt.profile-x86_64.lib).
+            execute_process(COMMAND ${CMAKE_CXX_COMPILER} /clang:-print-resource-dir
+                OUTPUT_VARIABLE _clang_res OUTPUT_STRIP_TRAILING_WHITESPACE)
+            file(TO_CMAKE_PATH "${_clang_res}" _clang_res)
+            target_link_options(${PROJECT_NAME} PRIVATE "/LIBPATH:${_clang_res}/lib/windows")
+        else()
+            target_link_options(${PROJECT_NAME} PRIVATE -fprofile-generate)
+        endif()
     elseif(HS_PGO STREQUAL "use")
         if(NOT EXISTS "${HS_PGO_PROFILE}")
             message(FATAL_ERROR "HS_PGO=use needs HS_PGO_PROFILE=<file.profdata> (${HS_PGO_PROFILE})")
         endif()
         # HS_PGO_SCOPE=game or runtime: the profile for one side only, to
         # tell which side a profile-only failure comes from (docs/ANDROID.md).
-        set(HS_PGO_SCOPE "all" CACHE STRING "Android PGO=use on: all, game or runtime")
+        set(HS_PGO_SCOPE "all" CACHE STRING "PGO=use on: all, game or runtime")
         set(_pgo_targets ${PROJECT_NAME} ps3recomp_runtime)
         if(HS_PGO_SCOPE STREQUAL "game")
             set(_pgo_targets ${PROJECT_NAME})

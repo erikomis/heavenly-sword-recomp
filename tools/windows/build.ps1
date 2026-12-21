@@ -28,6 +28,9 @@ param(
     [string]$SpuDir = "",
     [string]$GlslangSource = "",
     [string]$FfmpegIncludeDir = "",
+    [ValidateSet("", "generate", "use")]
+    [string]$Pgo = "",          # profile-guided build: see tools\windows\pgo.ps1
+    [string]$PgoProfile = "",
     [string]$Target = "HeavenlySwordRecomp"
 )
 
@@ -133,6 +136,8 @@ try {
             "-DPS3RECOMP_DIR=$ToolkitDir",
             "-DRECOMP_DIR=$EffectiveRecomp",
             "-DSPU_DIR=$SpuDir",
+            "-DHS_PGO=$Pgo",
+            "-DHS_PGO_PROFILE=$($PgoProfile -replace '\\', '/')",
             "-DHS_WINDOWS_VULKAN=$(if ($Vulkan) { 'ON' } else { 'OFF' })"
         )
         if ($GlslangSource)    { $cmakeArgs += "-DHS_GLSLANG_SOURCE=$GlslangSource" }

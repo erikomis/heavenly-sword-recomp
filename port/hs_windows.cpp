@@ -142,6 +142,31 @@ extern "C" int hs_windows_screen_px(unsigned* w, unsigned* h)
     return 0;
 }
 
+#ifdef HS_PGO_GENERATE
+/* The instrumented build (HS_PGO=generate): the counters go to
+ * cache/pgo/raw/hs-<pid>.profraw every 15 s, so a run ended from outside
+ * leaves them too; tools/windows/pgo.ps1 merges them. */
+extern "C" void __llvm_profile_set_filename(const char*);   /* compiler-rt's profile runtime */
+extern "C" int __llvm_profile_write_file(void);
+
+static DWORD WINAPI win_pgo_loop(LPVOID)
+{
+    for (;;) {
+        Sleep(15000);
+        __llvm_profile_write_file();
+    }
+}
+
+static void win_pgo_start(const std::string& root)
+{
+    static std::string file;   /* the runtime keeps the pointer */
+    win_mkdirs(root + "/cache/pgo/raw");
+    file = root + "/cache/pgo/raw/hs-%p.profraw";
+    __llvm_profile_set_filename(file.c_str());
+    if (HANDLE t = CreateThread(nullptr, 0, win_pgo_loop, nullptr, 0, nullptr)) CloseHandle(t);
+}
+#endif
+
 void hs_windows_setup(int* argc, char*** argv)
 {
     (void)argc; (void)argv;
@@ -157,6 +182,9 @@ void hs_windows_setup(int* argc, char*** argv)
     win_mkdirs(r + "/rpcs3/dev_hdd0/home/00000001/savedata");
     win_mkdirs(r + "/rpcs3/dev_hdd1/cache");
     win_mkdirs(r + "/cache/spirv");
+#ifdef HS_PGO_GENERATE
+    win_pgo_start(r);
+#endif
 
     win_set_default("PS3_HDD0_ROOT", r + "/rpcs3/dev_hdd0");
     win_set_default("PS3_HDD1_ROOT", r + "/rpcs3/dev_hdd1");

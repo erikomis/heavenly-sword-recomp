@@ -120,6 +120,24 @@ since 2013, AMD since 2015). The SPU and VMX helpers use fused multiply-adds
 everywhere and fall back to a much slower software form without them. For an
 older CPU, configure with `-DHS_WINDOWS_CPU=`.
 
+### Profile-guided build (optional)
+
+`tools\windows\pgo.ps1` builds with a profile recorded while playing, as
+`tools/android/pgo.sh` does on Android:
+
+```powershell
+.\tools\windows\pgo.ps1 generate   # instrumented game in build\windows-x64-pgogen
+# play the heavy scenes with it for a few minutes (counters saved every 15 s)
+.\tools\windows\pgo.ps1 merge      # cache\pgo\raw\*.profraw -> cache\pgo\hs.profdata
+.\tools\windows\pgo.ps1 use        # the normal build with that profile
+```
+
+On a Ryzen 5 5600 the prologue battle at x2 went from 23.4-24.8 to
+26.4-26.7 fps on average. The profile describes the lifted code: record it
+again after a new lift. `build.ps1 -ConfigureOnly` goes back to the plain build.
+The instrumented build needs about 0.8 GB more disk, and each run writes a
+0.5 GB counter file until it is merged.
+
 ## Launcher
 
 The launcher (`launcher/`, Tauri) also builds and runs on Windows. It starts
