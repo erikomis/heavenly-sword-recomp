@@ -84,7 +84,15 @@ Instead, the Windows Vulkan path enables desktop-oriented optimizations:
    ```powershell
    .\tools\windows\setup_deps.ps1
    ```
-3. Build (using your already-lifted `recompiled/BCUS98132` and `port/spu`):
+3. Lift the SPU code (once, and again after a change to the SPU lifter).
+   `tools/rebuild.sh spu` is zsh; this is its Windows equivalent:
+   ```powershell
+   python tools\windows\lift_spu.py
+   ```
+   Do not skip it or lift the job modules by hand: without the extra entry
+   points it passes, large parts of the Havok jobs fall back to the SPU
+   interpreter and a battle runs at ~3 fps.
+4. Build (using your already-lifted `recompiled/BCUS98132` and `port/spu`):
    ```powershell
    .\tools\windows\build.ps1 -AllowFull
    ```
@@ -93,10 +101,15 @@ Instead, the Windows Vulkan path enables desktop-oriented optimizations:
    ```powershell
    .\tools\windows\build.ps1 -AllowFull -GlslangSource C:\deps\glslang
    ```
-4. Run:
+5. Run:
    ```powershell
    .\tools\windows\run.ps1 -Fullscreen -ResScale 2 -Aniso 16
    ```
+
+The build targets AVX2 + FMA (`HS_WINDOWS_CPU`, default `/arch:AVX2`; Intel
+since 2013, AMD since 2015). The SPU and VMX helpers use fused multiply-adds
+everywhere and fall back to a much slower software form without them. For an
+older CPU, configure with `-DHS_WINDOWS_CPU=`.
 
 Optional overrides can also be placed in `<repo-root>/env.txt` (`VAR=value`
 per line, `#` comments), matching the Android layout.

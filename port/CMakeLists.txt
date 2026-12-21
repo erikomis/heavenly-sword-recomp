@@ -235,7 +235,13 @@ if(SPU_SOURCES)
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
         COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
     if(MSVC)
+        # SPU_LS_NO_DIAG: no local-store debug probes (SPU_LS_WATCH & co.) in the
+        # lifted code; -DHS_SPU_LS_DIAG=ON brings them back.
+        option(HS_SPU_LS_DIAG "Keep the SPU local-store probes in the lifted code" OFF)
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "/O2")
+        if(NOT HS_SPU_LS_DIAG)
+            set_property(SOURCE ${SPU_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS SPU_LS_NO_DIAG)
+        endif()
     elseif(ANDROID)
         set_source_files_properties(${SPU_SOURCES} PROPERTIES
             COMPILE_OPTIONS "-O3;-fno-semantic-interposition;-fomit-frame-pointer")
@@ -362,6 +368,18 @@ if(MSVC)
     set_property(SOURCE ${PS3RECOMP_SCAFFOLD} ${HLE_NID_TABLE} APPEND PROPERTY COMPILE_OPTIONS "/O2")
 else()
     set_property(SOURCE ${PS3RECOMP_SCAFFOLD} ${HLE_NID_TABLE} APPEND PROPERTY COMPILE_OPTIONS "-O2")
+endif()
+
+# Windows: target CPU for the whole game. The SPU and VMX helpers only take their
+# hardware fused-multiply-add and 256-bit forms when the compiler is told the CPU
+# has them; on the -msse4.1 baseline every fmadd goes through the software form.
+# /arch:AVX2 (AVX2, FMA, BMI: Intel since 2013, AMD since 2015) is what a PC able
+# to run the game has; an empty HS_WINDOWS_CPU goes back to the SSE4.1 baseline.
+# /GS- leaves out the stack canary for the same reason as HS_ANDROID_SSP below.
+if(WIN32 AND MSVC)
+    set(HS_WINDOWS_CPU "/arch:AVX2" CACHE STRING "Target CPU flags for the Windows build")
+    target_compile_options(${PROJECT_NAME} PRIVATE ${HS_WINDOWS_CPU} /GS-)
+    target_compile_options(ps3recomp_runtime PRIVATE ${HS_WINDOWS_CPU} /GS-)
 endif()
 
 # Android: the NDK puts -g on every compile; on the lifted chunks that
