@@ -23944,7 +23944,7 @@ index c89245ac..c57c790d 100644
  VMX_FUN(vmx_vlogefp, log2f(f), 0, 1)
  VMX_FUN(vmx_vrfin, nearbyintf(f), 0, 2)      /* host default rounding: to nearest even */
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 623f285b..eb4f4816 100644
+index 623f285b..ea357367 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -40,6 +40,8 @@
@@ -24012,7 +24012,64 @@ index 623f285b..eb4f4816 100644
      if (s_halt) spu_halt(ctx);
  }
  
-@@ -775,15 +826,20 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -428,18 +479,14 @@ static DWORD WINAPI spu_pcsample_thread(LPVOID p)
+  * pointer with a generation published by concurrent cleanup. Saturation disables
+  * hits permanently rather than permitting a generation-wrap ABA. */
+ static _Atomic(uint64_t) s_mfc_cache_generation = 1;
+-static SPU_TLS struct {
+-    spu_context* ctx;
+-    mfc_engine* engine;
+-    uint64_t generation;
+-} s_mfc_recent;
+ static int spu_mfc_cache_enabled(void)
+ {
+     static atomic_int cached;
+     int value = atomic_load_explicit(&cached, memory_order_relaxed);
+     if (!value) {
+         const char* flag = getenv("SPU_MFC_LOOKUP_CACHE");
+-        value = flag && !strcmp(flag, "1") ? 2 : 1;
++        /* Default ON (per-context mfc_cache, no lock or TLS); SPU_MFC_LOOKUP_CACHE=0 disables. */
++        value = (flag && !strcmp(flag, "0")) ? 1 : 2;
+         atomic_store_explicit(&cached, value, memory_order_relaxed);
+     }
+     return value == 2;
+@@ -447,9 +494,8 @@ static int spu_mfc_cache_enabled(void)
+ static void spu_mfc_cache_remember(spu_context* ctx, mfc_engine* engine)
+ {
+     /* Caller holds either registry lock; removal cannot interleave here. */
+-    s_mfc_recent.ctx = ctx;
+-    s_mfc_recent.engine = engine;
+-    s_mfc_recent.generation = atomic_load_explicit(&s_mfc_cache_generation, memory_order_relaxed);
++    ctx->mfc_cache = engine;
++    ctx->mfc_cache_gen = atomic_load_explicit(&s_mfc_cache_generation, memory_order_relaxed);
+ }
+ static void spu_mfc_cache_invalidate(void)
+ {
+@@ -462,11 +508,10 @@ static void spu_mfc_cache_invalidate(void)
+ static mfc_engine* mfc_for(spu_context* ctx)
+ {
+     int cache_enabled = spu_mfc_cache_enabled();
+-    if (cache_enabled) {
++    if (cache_enabled && ctx->mfc_cache) {
+         uint64_t generation = atomic_load_explicit(&s_mfc_cache_generation, memory_order_acquire);
+-        if (generation != UINT64_MAX && generation == s_mfc_recent.generation &&
+-            ctx == s_mfc_recent.ctx)
+-            return s_mfc_recent.engine;
++        if (generation != UINT64_MAX && generation == ctx->mfc_cache_gen)
++            return (mfc_engine*)ctx->mfc_cache;
+     }
+     /* Looked up once. mfc_for runs on every MFC channel access, and with
+      * SPU_PCSAMPLE unset `started` never became 1, so every access paid a
+@@ -514,6 +559,8 @@ static mfc_engine* mfc_for(spu_context* ctx)
+ void spu_mfc_release(spu_context* ctx)
+ {
+     if (!ctx) return;
++    ctx->mfc_cache = NULL;
++    ctx->mfc_cache_gen = 0;
+     AcquireSRWLockExclusive(&s_mfc_claim_lock);
+     for (spu_mfc_slot** link = &s_mfc_slots; *link; link = &(*link)->next) {
+         if ((*link)->ctx != ctx) continue;
+@@ -775,15 +822,20 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
          /* A GETLLAR re-issued millions of times on one line is an SPU spin-wait
           * that nobody is releasing (a ticket lock, a counter barrier). Say so
           * once per line with the line's head, so the stuck word is visible
@@ -24042,7 +24099,7 @@ index 623f285b..eb4f4816 100644
            } }
          if (!llar_fast) spu_lockline_unlock();
          /* SPU_LLARWATCH=<hex EA>: every GETLLAR of that line, with the LSA it
-@@ -1193,6 +1249,32 @@ void spu_ch_wake(spu_context* ctx)
+@@ -1193,6 +1245,32 @@ void spu_ch_wake(spu_context* ctx)
      WakeAllConditionVariable((CONDITION_VARIABLE*)&ctx->ch_wait_cv);
  }
  
@@ -24075,7 +24132,74 @@ index 623f285b..eb4f4816 100644
  /* PS3_FTRACE: when this SPU thread last left a blocking wait. The time between
   * two waits is a busy span, tagged with the lifted image and the SPURS workload
   * id the kernel keeps at LS 0x1DC (SpursKernelContext.wklCurrentId) when it
-@@ -2331,6 +2413,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
+@@ -1811,18 +1889,6 @@ static spu_lifted_fn spu_lifted_lookup_full(const spu_context* ctx, uint32_t lsa
+  * there. Misses (NULL) are not cached, so a rejected or unlifted target is
+  * resolved every time, as before. SPU_DISPATCH_CACHE=shadow runs the full
+  * resolver on every hit, counts disagreements and returns its answer. */
+-typedef struct {
+-    spu_lifted_fn fn;
+-    uint32_t id, lsa, rgen, residency;
+-    int image, ovl, task;
+-    /* A relocatable resolution also sets ctx->reloc_delta, which a hit must
+-     * repeat: residency fixes the placement, so the delta is part of the answer. */
+-    int reloc;
+-    int32_t reloc_delta;
+-} spu_dcache_ent;
+-#define SPU_DCACHE_ENTRIES 512u
+-static SPU_TLS spu_dcache_ent t_dcache[SPU_DCACHE_ENTRIES];
+-static uint32_t s_dcache_next_id;
+ static unsigned long long s_dcache_hits, s_dcache_misses, s_dcache_shadow_bad;
+ static int spu_dcache_mode(void)   /* 0 off, 1 on, 2 shadow */
+ {
+@@ -1851,33 +1917,28 @@ spu_lifted_fn spu_lifted_lookup(const spu_context* ctx, uint32_t lsa)
+     const int mode = spu_dcache_mode();
+     if (!mode || !ctx) return spu_lifted_lookup_full(ctx, lsa, NULL);
+     spu_context* c = (spu_context*)ctx;
+-    uint32_t id = c->dcache_id;
+-    if (!id) {
+-        do id = __atomic_add_fetch(&s_dcache_next_id, 1, __ATOMIC_RELAXED); while (!id);
+-        c->dcache_id = id;
+-    }
+     /* Read before the resolver walks the registry: an entry is never keyed by
+      * a count newer than the registry it saw. */
+     const uint32_t rgen = __atomic_load_n(&s_registry_count, __ATOMIC_ACQUIRE);
+-    spu_dcache_ent* e = &t_dcache[((lsa >> 2) ^ (id * 0x9E3779B1u)) & (SPU_DCACHE_ENTRIES - 1)];
+-    if (e->fn && e->id == id && e->lsa == lsa && e->rgen == rgen &&
++    struct spu_dcache_ent* e = &c->dcache[(lsa >> 2) & (SPU_DCACHE_ENTRIES - 1)];
++    if (e->fn && e->lsa == lsa && e->rgen == rgen &&
+         e->residency == c->dcache_residency && e->image == c->image_id &&
+         e->ovl == c->resident_ovl && e->task == c->resident_task) {
+         if (e->reloc) c->reloc_delta = e->reloc_delta;
+         if (mode == 2) {
+             __atomic_fetch_add(&s_dcache_hits, 1, __ATOMIC_RELAXED);
+             const spu_lifted_fn full = spu_lifted_lookup_full(ctx, lsa, NULL);
+-            if (full != e->fn) {
++            if (full != (spu_lifted_fn)e->fn) {
+                 if (__atomic_fetch_add(&s_dcache_shadow_bad, 1, __ATOMIC_RELAXED) < 16)
+                     fprintf(stderr, "[spu-dcache] shadow mismatch img=%d ovl=%d task=%d lsa=0x%05X "
+                             "cached=%p full=%p\n", c->image_id, c->resident_ovl, c->resident_task,
+-                            lsa, (void*)e->fn, (void*)full);
++                            lsa, e->fn, (void*)full);
+                 e->fn = NULL;
+                 return full;
+             }
+             spu_dcache_shadow_stats();
+         }
+-        return e->fn;
++        return (spu_lifted_fn)e->fn;
+     }
+     if (mode == 2) {   /* shared counters only in shadow mode: they would bounce between SPU threads */
+         __atomic_fetch_add(&s_dcache_misses, 1, __ATOMIC_RELAXED);
+@@ -1888,7 +1949,7 @@ spu_lifted_fn spu_lifted_lookup(const spu_context* ctx, uint32_t lsa)
+     if (fn) {
+         /* The resolver may have verified a pending slot; the entry records the
+          * residency it resolved against, read after it. */
+-        e->fn = fn; e->id = id; e->lsa = lsa; e->rgen = rgen;
++        e->fn = (void*)fn; e->lsa = lsa; e->rgen = rgen;
+         e->residency = c->dcache_residency; e->image = c->image_id;
+         e->ovl = c->resident_ovl; e->task = c->resident_task;
+         e->reloc = reloc; e->reloc_delta = c->reloc_delta;
+@@ -2331,6 +2392,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
                  (unsigned)bits, wobj); }
  }
  
@@ -24122,7 +24246,7 @@ index 623f285b..eb4f4816 100644
  void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by the pure interpreter (spu_interp.c) */
  {
      uint32_t raw = ctx->gpr[3]._u32[0];
-@@ -2449,16 +2571,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2449,16 +2550,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
              extern void spu_taskset_parked_add(uint32_t, uint32_t, uint32_t);
              extern void spu_taskset_parked_del(uint32_t, uint32_t);
              extern int spu_taskset_consume_wake(uint32_t);
@@ -24167,7 +24291,7 @@ index 623f285b..eb4f4816 100644
              spu_ef_deliver_owed(ctx, wobj);
          }
          ctx->gpr[3]._u32[0] = 0;
-@@ -2969,6 +3118,15 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2969,6 +3097,15 @@ void spu_indirect_branch(spu_context* ctx)
                if (PS3_LOG_FIRST(_n, 8))
                    fprintf(stderr, "[spu] img=%d interpreting unlifted LS 0x%05X "
                            "(runtime-loaded code)\n", ctx->image_id, p);
@@ -24361,6 +24485,37 @@ index 55a2cbe0..1cb00249 100644
  /* As above, but leaves `self`'s own reservation alone: an SPU's own MFC
   * write does not cost it its reservation on hardware. */
  void spu_coh_notify_write_except(uint32_t ea, const void* self);
+diff --git a/runtime/spu/spu_context.h b/runtime/spu/spu_context.h
+index 859aa6bd..ed9c7711 100644
+--- a/runtime/spu/spu_context.h
++++ b/runtime/spu/spu_context.h
+@@ -439,6 +439,26 @@ typedef struct spu_context {
+      * reservation ends on this thread. Owner thread only. */
+     uint32_t coh_live_line;
+     int coh_live_counted;
++
++    /* Per-context MFC lookup cache (from undecuple/loom patch 1017): avoids
++     * acquiring s_mfc_claim_lock, walking s_mfc_slots, or calling TLS on every
++     * spu_wrch / spu_rdch / mfc_do_transfer. Valid while mfc_cache_gen matches
++     * s_mfc_cache_generation. */
++    void*    mfc_cache;
++    uint64_t mfc_cache_gen;
++
++    /* Per-context SPU dispatch cache (from undecuple/loom patch 1124): lives
++     * at the end of spu_context instead of in TLS so Android/MinGW/Darwin skip
++     * dynamic TLS resolution on every spu_lifted_lookup. Zeroed by
++     * spu_context_init (fn == NULL means empty). */
++#define SPU_DCACHE_ENTRIES 512u
++    struct spu_dcache_ent {
++        void*    fn;
++        uint32_t lsa, rgen, residency;
++        int      image, ovl, task;
++        int      reloc;
++        int32_t  reloc_delta;
++    } dcache[SPU_DCACHE_ENTRIES];
+ } spu_context;
+ 
+ /* event_status is written from more than one host thread: the SPU's own
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
 index b68b18e8..03cb2258 100644
 --- a/runtime/spu/spu_dma.h

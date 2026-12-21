@@ -305,6 +305,16 @@ From the ports above and from other Android recomps (research 2026-12-17):
     `spu0_promote_ch1`): Chapter 1 courtyard rose to **25.4–27.0 fps**
     (no-PGO) and **26–30.0 fps** (`29.8 fps` on fort climb, `30.03 fps`
     window, `0` audio holes, `0` visual glitches) with PGO v1.
+  - **Per-context SPU caches (`undecuple/loom` patches `1017` & `1124`)**
+    (`spu_context.h`, `spu_channels.c`): moved `mfc_cache` (enabled by
+    default, `SPU_MFC_LOOKUP_CACHE=0` disables) and `dcache[512]` out of
+    TLS/locks into `spu_context`. Measured in `loom_ctx_cache` (180 s,
+    Chapter 1 courtyard `t150`/`t180`): `mfc_for` vanished from simpleperf,
+    `spu_lifted_lookup` fell `1.21% -> 0.53%`, `spu_drain_call` fell
+    `1.16% -> 0.75%`, `FMOD spu_wrch` fell `0.95% -> 0.47%`, total CPU
+    samples dropped 38% (`65,956 -> 40,717`), and Chapter 1 courtyard rose
+    to **27.8 fps steady** (`dropped=0`, `0` audio holes, `descriptor set
+    kept 28%`, `viewport+scissor kept 77%`).
 
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the
