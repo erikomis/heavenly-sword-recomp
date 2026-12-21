@@ -30,7 +30,8 @@ export class RebuildProgress {
   /** "rebuild", "install" (Home's Install the game: every step), or "pull"
    * for Updates > Get the new sources (no steps). */
   kind: "rebuild" | "install" | "pull" = "rebuild";
-  /** The "ERROR: ..." lines the scripts printed. */
+  /** The "ERROR: ..." lines the scripts printed, and git's, pip's and
+   * fetch_keys.py's own ("fatal: ...", "error: ..."). */
   errors: string[] = [];
 
   reset(only: string[] = [], kind: "rebuild" | "install" | "pull" = "rebuild") {
@@ -65,7 +66,8 @@ export class RebuildProgress {
     const line = raw.replace(ESC, "");
     this.log.push(line);
     if (this.log.length > 20000) this.log.splice(0, this.log.length - 20000);
-    if (line.startsWith("ERROR:")) this.errors.push(line.slice(6).trim());
+    const e = line.match(/^(?:ERROR|error|fatal):\s*(.+)/);
+    if (e) this.errors.push(e[1].trim());
     const k = line.match(/^==>\s+\[(\d+)\/(\d+)\]/);
     if (k) {
       const c = this.current();

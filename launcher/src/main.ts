@@ -970,14 +970,21 @@ async function mountImage() {
   await refreshStatus();
 }
 
+/** A folder as the disc: a mounted volume, or the folder with PS3_GAME in it
+ * (or one level above). Checked before it replaces the disc in use. */
 async function pickDiscFolder() {
   const p = await open({ directory: true, title: t("disc.folder") });
   if (typeof p !== "string") return;
-  settings.discPath = p;
-  persist(async () => {
-    await refreshStatus();
-    $("disc-msg").textContent = status?.disc.root ? "" : t("disc.notADisc", { dir: p });
-  });
+  let text = "";
+  try {
+    const d = await invoke<DiscInfo>("mount_image", { path: p });
+    settings.discImage = "";
+    settings.discPath = d.root ?? "";
+  } catch {
+    text = t("disc.notADisc", { dir: tilde(p) });
+  }
+  $("disc-msg").textContent = $("home-msg").textContent = $("inst-msg").textContent = text;
+  await refreshStatus();
 }
 
 $("disc-mount").addEventListener("click", mountImage);
@@ -1349,7 +1356,7 @@ function renderInstall() {
   show(start, !live && !cltWait && !done);
   start.disabled = installBusy || gameRunning || (rebuildRunning && !live);
   start.textContent = t(failed || installOutcome === "cancelled" ? "inst.retry" : "inst.start");
-  show($("inst-pick"), !live && !cltWait && !done);
+  for (const id of ["inst-pick", "inst-folder"]) show($(id), !live && !cltWait && !done);
   $("inst-pick").textContent = t(discImg ? "inst.pickOther" : "inst.pickDisc");
   show($("inst-cancel"), live || !!cltWait);
   for (const id of ["inst-copy", "inst-showlog"]) show($(id), progress.kind === "install" && progress.log.length > 0);
@@ -1456,6 +1463,10 @@ async function installGame() {
 $("inst-start").addEventListener("click", installGame);
 $("inst-pick").addEventListener("click", async () => {
   await mountImage();
+  await refreshInstallFacts();
+});
+$("inst-folder").addEventListener("click", async () => {
+  await pickDiscFolder();
   await refreshInstallFacts();
 });
 $("inst-cancel").addEventListener("click", async () => {
