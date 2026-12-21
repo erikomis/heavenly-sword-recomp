@@ -554,7 +554,7 @@ mod tests {
     fn env_points_the_dumps_at_the_report() {
         let env: BTreeMap<_, _> = env(Path::new("/r/x")).into_iter().collect();
         assert!(!env.contains_key("RSX_ENGINE_PASS_DUMP"));
-        assert_eq!(env["PS3RECOMP_METAL_FRAME_DUMP"], "/r/x/frame.ppm");
+        assert_eq!(Path::new(&env["PS3RECOMP_METAL_FRAME_DUMP"]), Path::new("/r/x/frame.ppm"));
         assert_eq!(env["PS3RECOMP_METAL_FPS"], "1");
         assert_eq!(env["LV2_ERRDBG"], "1");
     }

@@ -202,11 +202,11 @@
 
         <section class="section" data-feature="PS3RECOMP_FULLSCREEN">
           <h2 data-i18n="sec.window">Janela</h2>
-          <div class="opt mac-only" data-feature="PS3_WINDOW_MODE">
+          <div class="opt" data-feature="PS3_WINDOW_MODE">
             <span class="opt-text"><label class="opt-label" for="window-mode" data-i18n="settings.windowMode">Modo de exibição</label><span class="hint" data-i18n="settings.windowModeHint"></span></span>
             <select id="window-mode">
               <option value="windowed" data-i18n="settings.windowed">Janela</option>
-              <option value="fullscreen" data-i18n="settings.fullscreenMac">Tela cheia (macOS)</option>
+              <option value="fullscreen" class="mac-only" data-i18n="settings.fullscreenMac">Tela cheia (macOS)</option>
               <option value="borderless" data-i18n="settings.borderless">Tela cheia sem bordas</option>
             </select>
           </div>
@@ -218,7 +218,7 @@
             <span class="opt-text"><label class="opt-label" for="display" data-i18n="settings.screen">Tela</label><span class="hint" data-i18n="settings.screenHint"></span></span>
             <select id="display"></select>
           </div>
-          <label class="opt mac-only" data-feature="PS3_WINDOW_MODE">
+          <label class="opt" data-feature="PS3_WINDOW_MODE">
             <span class="opt-text"><span class="opt-label" data-i18n="settings.vsync"></span><span class="hint" data-i18n="settings.vsyncHint"></span></span>
             <span class="switch"><input id="vsync" type="checkbox" /><i></i></span>
           </label>

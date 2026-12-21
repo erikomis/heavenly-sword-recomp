@@ -120,5 +120,19 @@ since 2013, AMD since 2015). The SPU and VMX helpers use fused multiply-adds
 everywhere and fall back to a much slower software form without them. For an
 older CPU, configure with `-DHS_WINDOWS_CPU=`.
 
+## Launcher
+
+The launcher (`launcher/`, Tauri) also builds and runs on Windows. It starts
+`build\windows-x64\port\HeavenlySwordRecomp.exe` from this checkout; installing
+and recompiling from its window remain macOS-only.
+
+```powershell
+cd launcher
+npm ci
+npx tauri build        # src-tauri\target\release\bundle\nsis\*-setup.exe
+```
+
+The setup installs for the current user and needs no administrator rights.
+
 Optional overrides can also be placed in `<repo-root>/env.txt` (`VAR=value`
 per line, `#` comments), matching the Android layout.

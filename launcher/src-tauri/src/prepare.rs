@@ -1308,7 +1308,7 @@ mod tests {
         // ERE as pgrep -f reads it, checked here with a tiny matcher for the
         // two alternations the pattern has
         let p = game_pattern();
-        assert_eq!(p, "(^|[ /])build/BCUS98132/HeavenlySwordRecomp( |$)");
+        assert_eq!(p, format!("(^|[ /])build/BCUS98132/{GAME_EXE}( |$)"));
         let matches = |cmdline: &str| {
             let core = "build/BCUS98132/HeavenlySwordRecomp";
             cmdline.match_indices(core).any(|(i, _)| {

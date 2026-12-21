@@ -114,6 +114,8 @@ interface Status {
   playDir: string;
   dataRoot: string;
   hostSupported: boolean;
+  /** The window can install and rebuild here (macOS). */
+  buildSupported: boolean;
   /** The port's build for this system is untested (Windows). */
   experimental: boolean;
   os: string;
@@ -1547,8 +1549,8 @@ function renderPrereqs() {
   const p = prereqs;
   const list = $("prereqs");
   list.innerHTML = "";
-  const supported = status?.hostSupported ?? p?.supported ?? true;
-  show($("install-unsupported"), !supported);
+  const supported = status?.buildSupported ?? p?.supported ?? true;
+  show($("install-unsupported"), !supported && !status?.hostSupported);
   show($("install-experimental"), !!status?.experimental);
   for (const id of ["card-prereqs", "card-port", "card-run"]) $(id).classList.toggle("disabled", !supported);
   if (!p || !p.supported) {

@@ -7,10 +7,9 @@
 //! No game code or data is part of the app: everything it shows or starts
 //! comes from the player's own disc and build folder.
 //!
-//! The port builds and runs on Apple-silicon macOS only. The Windows paths
-//! (PowerShell's Mount-DiskImage, the drive letters, %APPDATA%) come from the
-//! launcher this one is modelled on and are kept so the code stays shared;
-//! the port itself has no Windows build.
+//! macOS installs, rebuilds and plays. Windows plays (experimental) the build
+//! tools/windows/build.ps1 makes in build/windows-x64/; installing and
+//! rebuilding from the window are zsh scripts and stay macOS only.
 
 mod app_icon;
 mod input_map;
@@ -38,8 +37,11 @@ use std::time::UNIX_EPOCH;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const TITLE_ID: &str = "BCUS98132";
-/// The game's executable (port/CMakeLists.txt) in build/BCUS98132/.
+/// The game's executable (port/CMakeLists.txt).
 const GAME_EXE: &str = if cfg!(windows) { "HeavenlySwordRecomp.exe" } else { "HeavenlySwordRecomp" };
+/// The folder it is built in, under the port's: tools/build.sh's, or
+/// tools/windows/build.ps1's.
+const BUILD_DIR: &str = if cfg!(windows) { "build/windows-x64/port" } else { "build/BCUS98132" };
 /// The window title the port takes from PS3_TITLE (tools/run.sh sets the same).
 const WINDOW_TITLE: &str = "Heavenly Sword";
 
@@ -782,10 +784,10 @@ pub struct Builds {
 
 fn resolve_builds(root: &Path) -> Builds {
     let file = |p: PathBuf| Some(p).filter(|p| p.is_file());
-    let exe = file(root.join("build").join(TITLE_ID).join(GAME_EXE));
+    let exe = file(root.join(BUILD_DIR).join(GAME_EXE));
     let eboot_elf = file(root.join("game/EBOOT.elf"));
     let mut missing = Vec::new();
-    for (what, v) in [(format!("build/{TITLE_ID}/{GAME_EXE}"), exe.is_some()), ("game/EBOOT.elf".to_string(), eboot_elf.is_some())] {
+    for (what, v) in [(format!("{BUILD_DIR}/{GAME_EXE}"), exe.is_some()), ("game/EBOOT.elf".to_string(), eboot_elf.is_some())] {
         if !v {
             missing.push(what);
         }
@@ -807,7 +809,19 @@ fn resolve_builds(root: &Path) -> Builds {
 /// .app built inside the repository by tools/rebuild.sh launcher).
 fn own_repo() -> Option<PathBuf> {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    p.join("tools/rebuild.sh").is_file().then(|| p.canonicalize().unwrap_or(p))
+    p.join("tools/rebuild.sh").is_file().then(|| real_path(p))
+}
+
+/// `p` resolved, without the \\?\ prefix Windows puts on it: the game joins
+/// its paths with '/', which a \\?\ path does not accept.
+fn real_path(p: PathBuf) -> PathBuf {
+    let r = p.canonicalize().unwrap_or(p);
+    if cfg!(windows) {
+        if let Some(t) = s(&r).strip_prefix(r"\\?\").filter(|t| t.as_bytes().get(1) == Some(&b':')) {
+            return PathBuf::from(t);
+        }
+    }
+    r
 }
 
 /// Port folders found on this Mac: HS_ROOT, the repository the launcher
@@ -828,7 +842,7 @@ fn find_port_dirs_now() -> Vec<Builds> {
         let Ok(it) = fs::read_dir(&dir) else { continue };
         for e in it.flatten() {
             let p = e.path();
-            if p.join("build").join(TITLE_ID).is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
+            if p.join(BUILD_DIR).is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
                 cands.push(p);
             }
         }
@@ -837,7 +851,7 @@ fn find_port_dirs_now() -> Vec<Builds> {
     let mut v: Vec<Builds> = cands
         .into_iter()
         .filter(|p| p.is_dir())
-        .map(|p| p.canonicalize().unwrap_or(p))
+        .map(real_path)
         .filter(|p| seen.insert(p.clone()))
         .map(|p| resolve_builds(&p))
         .collect();
@@ -995,9 +1009,14 @@ fn tool_path() -> std::ffi::OsString {
     std::env::join_paths(parts).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
 }
 
-/// The game builds and runs on macOS (Metal) only. HS_ANY_HOST lets the
+/// The game runs on macOS (Metal) and Windows (Vulkan). HS_ANY_HOST lets the
 /// window be tried elsewhere (development).
 fn host_supported() -> bool {
+    cfg!(windows) || build_supported()
+}
+
+/// Installing and rebuilding from the window run zsh scripts: macOS only.
+fn build_supported() -> bool {
     cfg!(target_os = "macos") || std::env::var_os("HS_ANY_HOST").is_some_and(|v| !v.is_empty())
 }
 
@@ -1005,7 +1024,17 @@ fn require_supported_host() -> Result<(), String> {
     if host_supported() {
         Ok(())
     } else {
-        Err(format!("the game runs on macOS only; this is {}", std::env::consts::OS))
+        Err(format!("the game runs on macOS and Windows only; this is {}", std::env::consts::OS))
+    }
+}
+
+fn require_build_host() -> Result<(), String> {
+    if build_supported() {
+        Ok(())
+    } else if cfg!(windows) {
+        Err("on Windows the game is built with tools\\windows\\build.ps1 (docs/WINDOWS.md)".into())
+    } else {
+        Err(format!("the game builds on macOS only; this is {}", std::env::consts::OS))
     }
 }
 
@@ -1253,6 +1282,9 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
     }
     if matches!(s.window_mode.as_str(), "fullscreen" | "borderless") {
         set("PS3_WINDOW_MODE", s.window_mode.clone());
+        if cfg!(windows) {
+            set("PS3RECOMP_FULLSCREEN", "1".into()); // the Vulkan window's switch
+        }
     }
     let display = s.display.trim();
     if !display.is_empty() && !display.contains(['\n', '\r']) {
@@ -1384,7 +1416,7 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
     }
     // Performance.
     if s.show_fps {
-        set("PS3RECOMP_METAL_FPS", "1".into()); // exactly "1"
+        set(if cfg!(windows) { "PS3RECOMP_VK_FPS" } else { "PS3RECOMP_METAL_FPS" }, "1".into()); // exactly "1"
     }
     if let Some(d) = shader_cache_dir(s) {
         set("PS3RECOMP_MSL_CACHE", s_(&d));
@@ -1410,7 +1442,7 @@ fn s_(p: &Path) -> String {
 /// The program and arguments: [caffeinate -i] HeavenlySwordRecomp EBOOT.elf.
 fn launch_argv(s: &Settings, b: &Builds) -> Result<Vec<String>, String> {
     let need = |v: &Option<String>, what: &str| v.clone().ok_or_else(|| format!("{what} is missing in {} (Advanced > Install / rebuild)", b.root));
-    let exe = need(&b.exe, &format!("build/{TITLE_ID}/{GAME_EXE}"))?;
+    let exe = need(&b.exe, &format!("{BUILD_DIR}/{GAME_EXE}"))?;
     let elf = need(&b.eboot_elf, "game/EBOOT.elf")?;
     let mut argv = Vec::new();
     if s.keep_awake && Path::new("/usr/bin/caffeinate").is_file() {
@@ -1546,6 +1578,10 @@ fn play_run(s: &Settings, diagnostic: bool) -> Result<(GameRun, PlayFacts), Play
     let _ = sync_input_map(&input_map_path(), s);
     let input = pick_input_map(&input_map_path(), Some(&root));
     let mut env = launch_env(s, &vfs, &play, game_icon(s).as_deref(), &input);
+    if cfg!(windows) {
+        // where port/hs_windows.cpp keeps the shader and pipeline caches
+        env.insert(0, ("HS_ROOT".into(), self::s(&root)));
+    }
     if let Some(d) = &report_dir {
         env.extend(report::env(d)); // after the extra variables: the report's paths win
     }
@@ -1670,7 +1706,9 @@ pub struct Status {
     play_dir: String,
     data_root: String,
     host_supported: bool,
-    /// The port's build for this system is untested (Windows).
+    /// The window can install and rebuild the game here.
+    build_supported: bool,
+    /// The port's build for this system is still experimental (Windows).
     experimental: bool,
     os: String,
     app_bundle: Option<String>,
@@ -1705,7 +1743,8 @@ async fn get_status(app: AppHandle, state: State<'_, AppState>) -> Result<Status
             play_dir: self::s(&play),
             data_root: self::s(&data_root()),
             host_supported: host_supported(),
-            experimental: false,
+            build_supported: build_supported(),
+            experimental: cfg!(windows),
             os: std::env::consts::OS.into(),
             finder_icon: bundle.as_deref().is_some_and(app_icon::has_finder_icon),
             app_bundle: bundle.map(|b| self::s(&b)),
@@ -2351,7 +2390,7 @@ fn need_gb(b: Option<&Builds>) -> u64 {
 async fn check_prereqs() -> Prereqs {
     tauri::async_runtime::spawn_blocking(|| {
         let st = load_settings_file();
-        let mut p = Prereqs { supported: host_supported(), clt: clt_installed(), ..Default::default() };
+        let mut p = Prereqs { supported: build_supported(), clt: clt_installed(), ..Default::default() };
         let mut add = |c: CheckItem| p.checks.push(c);
         if !p.supported {
             return p;
@@ -2546,7 +2585,7 @@ fn brew_install_command(brew: &Path, missing: &[String]) -> Command {
 /// setup-exit. Without Homebrew: "homebrew" (the window links brew.sh).
 #[tauri::command]
 fn install_deps(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    require_supported_host()?;
+    require_build_host()?;
     if !clt_installed() {
         return Err("install the Xcode Command Line Tools first".into());
     }
@@ -2607,7 +2646,7 @@ pub struct RebuildRequest {
 
 #[tauri::command]
 fn start_rebuild(app: AppHandle, state: State<'_, AppState>, req: RebuildRequest) -> Result<(), String> {
-    require_supported_host()?;
+    require_build_host()?;
     refuse_while_updating(&state)?;
     if let Some(bad) = req.steps.iter().find(|s| !STEPS.contains(&s.as_str())) {
         return Err(format!("{bad}: not a step ({})", STEPS.join(" ")));
@@ -2754,7 +2793,7 @@ async fn android_status() -> AndroidStatus {
 /// folder, streamed as android-line / android-exit.
 #[tauri::command]
 fn start_android(app: AppHandle, state: State<'_, AppState>, step: String) -> Result<(), String> {
-    require_supported_host()?;
+    require_build_host()?;
     refuse_while_updating(&state)?;
     if !cfg!(target_os = "macos") {
         return Err("the Android build runs on macOS (Apple silicon)".into());
@@ -2951,7 +2990,7 @@ fn spawn_install(job: InstallJob, sink: std::sync::Arc<dyn OutputSink>) -> Resul
 /// folder it works in.
 #[tauri::command]
 fn start_install(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    require_supported_host()?;
+    require_build_host()?;
     refuse_while_updating(&state)?;
     if !cfg!(target_os = "macos") {
         return Err("the install is for macOS".into());
@@ -3737,7 +3776,7 @@ mod tests {
         let root = tmp("builds");
         let b = resolve_builds(&root);
         assert!(!b.ok && b.missing.len() == 2 && b.rebuild_sh.is_none());
-        touch(&root.join("build/BCUS98132/HeavenlySwordRecomp"));
+        touch(&root.join(BUILD_DIR).join(GAME_EXE));
         assert_eq!(resolve_builds(&root).missing, vec!["game/EBOOT.elf".to_string()]);
         touch(&root.join("game/EBOOT.elf"));
         touch(&root.join("tools/rebuild.sh"));
@@ -3747,7 +3786,7 @@ mod tests {
         let mut st = Settings::default();
         st.keep_awake = false;
         let argv = launch_argv(&st, &b).unwrap();
-        assert_eq!(argv, vec![s(&root.join("build/BCUS98132/HeavenlySwordRecomp")), s(&root.join("game/EBOOT.elf"))]);
+        assert_eq!(argv, vec![s(&root.join(BUILD_DIR).join(GAME_EXE)), s(&root.join("game/EBOOT.elf"))]);
 
         let disc = root.join("disc");
         fs::create_dir_all(disc.join("PS3_GAME")).unwrap();
@@ -3755,6 +3794,16 @@ mod tests {
         fs::write(disc.join("PS3_GAME/PARAM.SFO"), saves::psf_write(&[])).unwrap();
         assert_eq!(disc_root_of(&disc), Some(disc.clone()));
         assert_eq!(disc_root_of(&disc.join("PS3_GAME")), Some(disc.clone()));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn real_path_has_no_verbatim_prefix() {
+        let root = tmp("realpath");
+        fs::create_dir_all(&root).unwrap();
+        let r = s(&real_path(root.clone()));
+        assert!(!r.starts_with(r"\\?\") && Path::new(&r).is_dir(), "{r}");
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3794,8 +3843,8 @@ mod tests {
         let e = env(&st);
         // what tools/run.sh sets
         assert_eq!(e["PS3_VFS_ROOT"], "/v");
-        assert_eq!(e["PS3_HDD0_ROOT"], "/p/dev_hdd0");
-        assert_eq!(e["PS3_HDD1_ROOT"], "/p/dev_hdd1");
+        assert_eq!(Path::new(&e["PS3_HDD0_ROOT"]), Path::new("/p/dev_hdd0"));
+        assert_eq!(Path::new(&e["PS3_HDD1_ROOT"]), Path::new("/p/dev_hdd1"));
         assert_eq!(e["PS3_GAMEDATA_ROOT"], "/p");
         assert_eq!(e["PS3_BOOT_PATH"], "/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN");
         assert_eq!(e["PS3_TITLE"], "Heavenly Sword");
@@ -3848,7 +3897,8 @@ mod tests {
         assert_eq!(e["PS3_APP_ICON"], "/i.png");
         assert_eq!(e["PS3RECOMP_METAL_WINDOW"], "1920x1080");
         assert_eq!(e["PS3_WINDOW_MODE"], "fullscreen");
-        assert!(!e.contains_key("PS3RECOMP_FULLSCREEN"));
+        // the Vulkan window (Windows) has a switch of its own
+        assert_eq!(e.contains_key("PS3RECOMP_FULLSCREEN"), cfg!(windows));
         assert_eq!(e["PS3_SHARPEN"], "0.50");
         assert_eq!(e["PS3_ANISO"], "16");
         assert_eq!(e["PS3_DISPLAY_GAMMA"], "1.50");
@@ -3859,8 +3909,8 @@ mod tests {
         assert_eq!(e["PS3_AUDIO_MUTE"], "1");
         assert!(!e.contains_key("PS3_MUTE"));
         assert_eq!(e["PS3_AUDIO_DOWNMIX"], "itu");
-        assert_eq!(e["PS3RECOMP_METAL_FPS"], "1");
-        assert!(e["PS3RECOMP_MSL_CACHE"].ends_with("heavenly-sword-recomp/shader-cache"));
+        assert_eq!(e[if cfg!(windows) { "PS3RECOMP_VK_FPS" } else { "PS3RECOMP_METAL_FPS" }], "1");
+        assert!(Path::new(&e["PS3RECOMP_MSL_CACHE"]).ends_with("heavenly-sword-recomp/shader-cache"));
         assert_eq!(e["SPURS_JC_JOBLIST_PAR"], "0");
         assert_eq!(e["PS3_QOS"], "0");
         assert_eq!(e["PS3_FRAMECLOCK_US"], "250");
