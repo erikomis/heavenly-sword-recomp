@@ -717,6 +717,17 @@ static void hs_defaults(void)
      *     engine's 3D register file; 2D blits on other subchannels cannot
      *     clobber its state. */
     hs_setenv("GCM_ENGINE_3D_SUBCH", "1", 0);
+#ifdef _WIN32
+    /* GCM_ENGINE_RUNS  the FIFO walker takes a run of methods at once instead
+     *     of word by word. A battle loads about 30,000 vertex constant blocks
+     *     a frame, half of the RSX thread's time one word at a time. Checked on
+     *     Windows only so far. */
+    hs_setenv("GCM_ENGINE_RUNS", "1", 0);
+    /* VK_DRAW_BATCH_SLOTS  three batches in flight: a battle's frame takes
+     *     two submissions, and with two slots its present waited ~6 ms for
+     *     the GPU to finish the first. */
+    hs_setenv("VK_DRAW_BATCH_SLOTS", "3", 0);
+#endif
     /* PS3_LANG  the console language the title is told. The toolkit follows
      *     the host's UI language; this disc has English, French, German,
      *     Spanish and Italian only, and told Portuguese it showed German.

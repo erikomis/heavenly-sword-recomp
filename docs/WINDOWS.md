@@ -23,11 +23,13 @@ The Android Vulkan backend carries mobile/Adreno-specific workarounds
 `PS3RECOMP_VK_SWAPCHAIN_MAX_H`). None of those run on desktop Windows GPUs.
 Instead, the Windows Vulkan path enables desktop-oriented optimizations:
 
-1. **2-slot async draw batching + persistent descriptor cache (`VK_DRAW_BATCH_ASYNC=1`, `VK_DRAW_BATCH_MAX=1024`)**:
-   Two batch slots share a split 64 MB UBO ring so `VK_DESC_CACHE` stays active
-   across both slots (95%+ descriptor hit rate) and deferred destruction tracks
+1. **3-slot async draw batching + persistent descriptor cache (`VK_DRAW_BATCH_ASYNC=1`, `VK_DRAW_BATCH_MAX=1024`, `VK_DRAW_BATCH_SLOTS=3`)**:
+   The batch slots share a split 64 MB UBO ring so `VK_DESC_CACHE` stays active
+   across all of them (95%+ descriptor hit rate) and deferred destruction tracks
    slot age safely, overlapping CPU recording of batch N+1 with GPU execution
    of batch N (`frame_time = max(CPU, GPU)` instead of `CPU + GPU`).
+   A battle's frame takes two submissions, so with two slots its present waited
+   ~6 ms for the GPU; `VK_DRAW_BATCH_SLOTS=2` goes back to that.
 2. **Smart high-resolution scaling (`PS3_RES_SCALE=auto|1.5|2|3|4`, `PS3_RES_SCALE_SMALL=native`, `PS3_RES_SCALE_BIG=fit`)**:
    Matches the Metal backend's per-target scaling rules: keeps small luminance
    chain targets at guest size (preventing dark exposure at 1.5×/1080p) and
@@ -74,6 +76,13 @@ Instead, the Windows Vulkan path enables desktop-oriented optimizations:
     New textures join the open draw batch (`VK_INIT_BATCH=1`) instead of
     stalling the GPU mid-frame, and the main PPU thread reserves a 256 MB stack
     on Windows to match macOS and Android.
+
+12. **FIFO method runs (`GCM_ENGINE_RUNS=1`)**:
+    The FIFO walker hands a run of vertex-constant or microcode words to the
+    engine at once. A battle uploads ~30,000 constant blocks a frame.
+13. **Vertex textures**:
+    Programs that sample a texture in the vertex stage get it, on their own
+    descriptor bindings.
 
 ## Building on Windows
 
