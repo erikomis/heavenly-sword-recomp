@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # Vendored from timboat/demons-souls-recomp (tools/lift_opt.py, commit
 # ef8b04aa0d29e92dbc3d84d7fff35558308993e4), MIT License, Copyright (c) 2026
-# timboat; the licence text is in tools/lift_opt.LICENSE. Unchanged below
-# this header. Its notes name that project's paths (project/CMakeLists.txt,
+# timboat; the licence text is in tools/lift_opt.LICENSE. One change below
+# this header: noalias skips the functions that take a reservation.
+# Its notes name that project's paths (project/CMakeLists.txt,
 # NOTES, patches/lifted-code*.patch); here tools/android/build.sh runs it
 # on recompiled/<title> into cache/lift_opt/<title> and builds from the copy.
 """Post-lift code-generation passes for the PPU lifter's output (port/recompiled).
@@ -27,6 +28,9 @@ Passes (all on by default; --passes a,b,c picks):
          into another fragment, and its restores all use `_cs_N`.
   noalias  each lifted function takes `ppu_context* __restrict ctx`: guest memory is a different object from
          the context, so a guest store no longer forces the registers it follows to be reloaded.
+         Not on a function that takes a reservation (lwarx/ldarx): ppu_stwcx32/ppu_stdcx64 read
+         ctx->reserve_addr through g_active_ctx, not through an argument, so under __restrict clang may
+         drop that store as dead (seen with clang-cl on x86-64: the stwcx. then fails forever).
   cr     a compare that only feeds a conditional branch in the same function is compared directly
          instead of through a CR field in memory, and its `ctx->cr` store is dropped when the field is
          dead under the PowerPC ABI (CR0, CR1, CR5-7 are dead at calls and returns; CR2-4 are live at
@@ -802,13 +806,13 @@ def opt_body(text, passes, exposed):
     buf = []
     for l in text.split('\n'):
         if cur is None:
-            if 'noalias' in passes and FDEF_RE.match(l):
-                l = l.replace('(ppu_context* ctx) {', '(ppu_context* __restrict ctx) {')
             out.append(l)
-            if FDEF_RE.match(l.replace('__restrict ', '')):
-                cur = l
+            if FDEF_RE.match(l):
+                cur = len(out) - 1
                 buf = []
         elif l == '}':
+            if 'noalias' in passes and not any('ctx->reserve_addr' in b for b in buf):
+                out[cur] = out[cur].replace('(ppu_context* ctx) {', '(ppu_context* __restrict ctx) {')
             out.extend(opt_function_lines(buf, passes, exposed))
             out.append(l)
             cur = None
