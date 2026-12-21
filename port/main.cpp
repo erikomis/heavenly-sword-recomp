@@ -145,6 +145,10 @@ void     cellGcm_rsx_process_fifo(void);      /* drain get -> put */
 unsigned cellGcm_flip_request_count(void);
 }
 
+/* Toolkit PS3_SAMPLE sampler: C++ linkage in ppu_loader.cpp (no-op unless the
+ * environment asks for it), so it sits outside the extern "C" block above. */
+void ps3_sampler_start(void);
+
 /* PPU job-manager spin-wait relax (tools/ppu_spin_wfe.py on func_00CAE0E8 /
  * func_00CAE13C). Those two functions spend ~12 ms/frame (28% of the main PPU
  * thread) tight-looping PPU_FENCE(seq_cst) waiting for the six 16-bit SPU
@@ -379,7 +383,7 @@ static void present_guest_frame(void)
 /* Weak: the r8 toolkit rings it from SPU stores of `put`; upstream v0.19 has
  * no doorbell, and then the clock just keeps its fixed cadence. */
 #ifdef _WIN32
-extern "C" void (*g_gcm_put_doorbell)(void);
+extern "C" void (*g_gcm_put_doorbell)(void) = nullptr;
 static SRWLOCK            s_db_mtx = SRWLOCK_INIT;
 static CONDITION_VARIABLE s_db_cv  = CONDITION_VARIABLE_INIT;
 static int s_db_rung = 0;
@@ -1012,6 +1016,7 @@ int main(int argc, char** argv)
         ba.entry = entry; ba.stack_top = STACK_TOP; ba.rc = 0;
         auto body = [](LPVOID a) -> DWORD {
             boot_args* b = (boot_args*)a;
+            ps3_sampler_start();   /* PS3_SAMPLE: sample the guest main thread */
             b->rc = ppu_run(b->entry, b->stack_top);
             return 0;
         };

@@ -158,1112 +158,6 @@ index f0a6fcb3..6deb0bb9 100644
  
  
      find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
-diff --git a/CMakeLists.txt.orig b/CMakeLists.txt.orig
-new file mode 100644
-index 00000000..a135041d
---- /dev/null
-+++ b/CMakeLists.txt.orig
-@@ -0,0 +1,1100 @@
-+cmake_minimum_required(VERSION 3.20)
-+# Keep in step with the changelog in README.md. This sat at 0.3.0 until August
-+# 2026 while the project shipped 0.6.x through 0.8.0, so every build printed
-+# "ps3recomp runtime v0.3.0" and was believed. v0.9.0 is the first TAGGED one.
-+project(ps3recomp_runtime
-+    VERSION 0.20.0
-+    LANGUAGES C CXX
-+    DESCRIPTION "ps3recomp - Static recompilation runtime for PS3 games"
-+)
-+
-+# ---------------------------------------------------------------------------
-+# Standards
-+# ---------------------------------------------------------------------------
-+set(CMAKE_C_STANDARD 17)
-+set(CMAKE_C_STANDARD_REQUIRED ON)
-+set(CMAKE_CXX_STANDARD 20)
-+set(CMAKE_CXX_STANDARD_REQUIRED ON)
-+
-+# ---------------------------------------------------------------------------
-+# Options
-+# ---------------------------------------------------------------------------
-+option(PS3RECOMP_BUILD_TESTS "Build unit tests" OFF)
-+
-+# cellFiber switches host contexts with Windows fibers on Windows and the
-+# ucontext routines everywhere else. Apple arm64 has a third, opt-in option: a
-+# hand-written register switch that skips swapcontext's signal-mask work, and
-+# unlike ucontext it exists in every Apple process. It is Apple arm64 only
-+# because host_fiber_aarch64.S implements exactly that ABI.
-+set(_ps3_fiber_arm64 OFF)
-+if(APPLE AND (CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR
-+   (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")))
-+    set(_ps3_fiber_arm64 ON)
-+endif()
-+set(PS3RECOMP_FIBER_BACKEND "ucontext" CACHE STRING
-+    "cellFiber host context switch: ucontext (default) or aarch64 (Apple arm64)")
-+set_property(CACHE PS3RECOMP_FIBER_BACKEND PROPERTY STRINGS ucontext aarch64)
-+if(PS3RECOMP_FIBER_BACKEND STREQUAL "aarch64")
-+    if(NOT _ps3_fiber_arm64)
-+        message(FATAL_ERROR
-+            "PS3RECOMP_FIBER_BACKEND=aarch64 requires a single-arch Apple arm64 build "
-+            "(-DCMAKE_OSX_ARCHITECTURES=arm64): host_fiber_aarch64.S is that ABI only, "
-+            "and a universal binary would need a second one.")
-+    endif()
-+    enable_language(ASM)
-+elseif(NOT PS3RECOMP_FIBER_BACKEND STREQUAL "ucontext")
-+    message(FATAL_ERROR "Unknown PS3RECOMP_FIBER_BACKEND: ${PS3RECOMP_FIBER_BACKEND} "
-+        "(expected ucontext or aarch64)")
-+endif()
-+
-+# ---------------------------------------------------------------------------
-+# Collect source files
-+# ---------------------------------------------------------------------------
-+
-+# HLE library sources
-+file(GLOB_RECURSE HLE_SOURCES
-+    "libs/system/*.c"
-+    "libs/filesystem/*.c"
-+    "libs/input/*.c"
-+    "libs/audio/*.c"
-+    "libs/video/*.c"
-+    "libs/network/*.c"
-+    "libs/spurs/*.c"
-+    "libs/sync/*.c"
-+    "libs/codec/*.c"
-+    "libs/font/*.c"
-+    "libs/misc/*.c"
-+    "libs/hardware/*.c"
-+    "runtime/diag/*.c"      # yz_frontier_trace, used by the live draw engine
-+)
-+# Exclude test harnesses (e.g. libs/video/tests/*): they define their own main().
-+list(FILTER HLE_SOURCES EXCLUDE REGEX "/tests/")
-+
-+# The AArch64 switch is two files that only make sense together: the assembly
-+# implements the ABI, the C file maps stacks and states onto it.
-+if(PS3RECOMP_FIBER_BACKEND STREQUAL "aarch64")
-+    list(APPEND HLE_SOURCES
-+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime/platform/host_fiber_aarch64.c"
-+        "${CMAKE_CURRENT_SOURCE_DIR}/runtime/platform/host_fiber_aarch64.S")
-+endif()
-+
-+# The Vulkan RSX backend is opt-in while it grows (stage V0: clear + present).
-+# It loads libvulkan at run time, so building needs only the Vulkan headers --
-+# no target-architecture libvulkan, which keeps cross-compiling simple.
-+option(PS3RECOMP_RSX_VULKAN "Build the Vulkan RSX backend (Linux; opt-in on Windows)" OFF)
-+list(FILTER HLE_SOURCES EXCLUDE REGEX "rsx_vulkan_backend\\.c$")
-+if(PS3RECOMP_RSX_VULKAN)
-+    # Windows: a Win32 window and vulkan-1.dll loaded at run time. The D3D12
-+    # backend is still built and stays the Windows default; a port selects
-+    # Vulkan by calling rsx_vulkan_backend_init.
-+    if(APPLE)
-+        message(FATAL_ERROR "PS3RECOMP_RSX_VULKAN is not available on macOS")
-+    endif()
-+    # VULKAN_SDK: the LunarG SDK on Windows sets it (Include/vulkan/vulkan.h).
-+    find_path(PS3RECOMP_VULKAN_INCLUDE_DIR vulkan/vulkan.h
-+        HINTS "$ENV{VULKAN_SDK}/Include" "$ENV{VULKAN_SDK}/include")
-+    if(NOT PS3RECOMP_VULKAN_INCLUDE_DIR)
-+        message(FATAL_ERROR "Vulkan headers not found. Debian/Ubuntu: "
-+            "libvulkan-dev, Fedora: vulkan-headers -- or pass "
-+            "-DPS3RECOMP_VULKAN_INCLUDE_DIR=<dir containing vulkan/vulkan.h>")
-+    endif()
-+    list(APPEND HLE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_vulkan_backend.c")
-+    # HLSL -> SPIR-V for guest programs: a stub unless glslang is found below.
-+    list(APPEND HLE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_shader_spirv.cpp")
-+endif()
-+
-+# The Metal backend is Objective-C and Apple-only, so it is added explicitly
-+# rather than globbed. It needs no platform #ifdef of its own as a result.
-+if(APPLE)
-+    enable_language(OBJC)
-+    list(APPEND HLE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_metal_backend.m")
-+endif()
-+# The HLSL -> MSL translator is C++ (it drives glslang's C++ API) and compiles
-+# to a stub wherever the shader tools are absent, so it is part of the
-+# library everywhere. See the "Guest shaders on Metal" section below.
-+list(APPEND HLE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_shader_msl.cpp")
-+# cellAtrac decodes with FFmpeg's ATRAC3plus decoder as extracted by PPSSPP
-+# (LGPL-2.1, kept separate in third_party/at3_standalone -- see its README).
-+# PS3RECOMP_ATRAC_LGPL=OFF swaps the decoder for a stub that fails every open, which keeps the library and any
-+# binary linked from it free of LGPL code (third_party/at3_stub); the title then sees an ATRAC error.
-+option(PS3RECOMP_ATRAC_LGPL "Link the LGPL-2.1 ATRAC3plus decoder (cellAtrac)" ON)
-+if(PS3RECOMP_ATRAC_LGPL)
-+    file(GLOB AT3_SOURCES "third_party/at3_standalone/*.cpp")
-+    set_source_files_properties(${AT3_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")  # upstream code
-+    list(APPEND HLE_SOURCES ${AT3_SOURCES})
-+else()
-+    list(APPEND HLE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/at3_stub/at3_stub.c")
-+endif()
-+
-+# Runtime core (syscalls, PPU, SPU, memory)
-+file(GLOB_RECURSE RUNTIME_SOURCES
-+    "runtime/*.c"
-+    "runtime/*.cpp"
-+)
-+# Exclude:
-+#  - test harnesses (runtime/*/tests/*): they have their own main() and #include
-+#    per-game generated headers (spu_recomp.h) that a plain library build lacks.
-+#  - the PPU boot scaffold (runtime/ppu/, runtime/host/): these are compiled
-+#    per-game against the lifter-generated ppu_recomp.h (and the game's RSX/D3D12
-+#    backend), not as part of the game-agnostic runtime library. See
-+#    docs/PPU_RECOMP.md.
-+#  - spu_dispatch_mt.c: the musttail SPU indirect-branch fast path. It uses
-+#    __attribute__((musttail)), which MSVC cannot parse, and it must be compiled
-+#    *inside the game build* by clang so the tail call is guaranteed -- a plain
-+#    call leaks one resolver frame per guest loop iteration. A port adds it to
-+#    its own target; see templates/project/CMakeLists.txt.
-+list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/tests/|/runtime/ppu/|/runtime/host/|/spu_dispatch_mt\.c$")
-+# Selected as a pair with its assembly above, never globbed: the .c alone has
-+# no ps3_host_ctx_switch to link against.
-+list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/host_fiber_aarch64\\.c$")
-+
-+# ---------------------------------------------------------------------------
-+# Static library
-+# ---------------------------------------------------------------------------
-+add_library(ps3recomp_runtime STATIC
-+    ${HLE_SOURCES}
-+    ${RUNTIME_SOURCES}
-+)
-+# cellFiber picks its host context path on this; nothing else reads it.
-+if(PS3RECOMP_FIBER_BACKEND STREQUAL "aarch64")
-+    target_compile_definitions(ps3recomp_runtime PRIVATE PS3RECOMP_FIBER_HOST_AARCH64=1)
-+endif()
-+
-+target_include_directories(ps3recomp_runtime PUBLIC
-+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+)
-+
-+# HLE modules include their own headers
-+target_include_directories(ps3recomp_runtime PRIVATE
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/system"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/filesystem"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/input"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/audio"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/network"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/spurs"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/sync"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/codec"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/font"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/misc"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/spu"
-+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+)
-+
-+# Platform-specific link libraries
-+if(WIN32)
-+    target_link_libraries(ps3recomp_runtime PRIVATE
-+        ws2_32      # Winsock for network modules
-+        ole32       # COM for WASAPI audio
-+        bcrypt      # BCryptGenRandom for SSL RNG
-+    )
-+else()
-+    # cellPad and cellAudio select their SDL2 backends unconditionally off
-+    # Windows (see PAD_BACKEND_SDL2 / AUDIO_BACKEND_SDL2), so SDL2 is required
-+    # here -- docs/BUILDING.md already lists it as the Linux/macOS dependency.
-+    find_package(SDL2 QUIET)
-+    if(SDL2_FOUND)
-+        if(TARGET SDL2::SDL2)
-+            target_link_libraries(ps3recomp_runtime PRIVATE SDL2::SDL2)
-+        else()
-+            target_include_directories(ps3recomp_runtime PRIVATE ${SDL2_INCLUDE_DIRS})
-+            target_link_libraries(ps3recomp_runtime PRIVATE ${SDL2_LIBRARIES})
-+        endif()
-+        message(STATUS "  SDL2:         found (input + audio backends enabled)")
-+    else()
-+        message(FATAL_ERROR
-+            "SDL2 not found. It provides the cellPad and cellAudio backends on "
-+            "non-Windows hosts.\n"
-+            "  macOS:  brew install sdl2\n"
-+            "  Debian: apt install libsdl2-dev\n"
-+            "If SDL2 is installed in a non-standard prefix, pass "
-+            "-DCMAKE_PREFIX_PATH=<prefix>.")
-+    endif()
-+
-+    find_package(Threads REQUIRED)
-+    target_link_libraries(ps3recomp_runtime PRIVATE Threads::Threads)
-+endif()
-+
-+if(APPLE)
-+    target_link_libraries(ps3recomp_runtime PUBLIC
-+        "-framework Metal"
-+        "-framework QuartzCore"
-+        "-framework Foundation"
-+        "-framework AppKit"
-+        "-framework ApplicationServices"
-+    )
-+    set_source_files_properties(
-+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_metal_backend.m"
-+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-+    message(STATUS "  Metal:        RSX backend enabled (rsx_metal_backend.m)")
-+
-+    # The in-game menu / HUD (libs/video/ps3_overlay.mm, from the Resistance
-+    # and inFAMOUS ports) on Dear ImGui (third_party/imgui, v1.92.9b, MIT):
-+    # the core and its Metal renderer. The backend has only weak stand-ins
-+    # for the menu's hooks (so its own tests build without it), and nothing
-+    # else references the menu's object, so every executable that links the
-+    # library is told to keep it (-u): an archive member nobody needs is
-+    # otherwise left out.
-+    enable_language(OBJCXX)
-+    set(PS3_IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
-+    target_sources(ps3recomp_runtime PRIVATE
-+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/ps3_overlay.mm"
-+        "${PS3_IMGUI_DIR}/imgui.cpp"
-+        "${PS3_IMGUI_DIR}/imgui_draw.cpp"
-+        "${PS3_IMGUI_DIR}/imgui_tables.cpp"
-+        "${PS3_IMGUI_DIR}/imgui_widgets.cpp"
-+        "${PS3_IMGUI_DIR}/backends/imgui_impl_metal.mm")
-+    # The include path only for these files (the folder holds a VERSION.txt
-+    # and other names that must not shadow system headers elsewhere).
-+    set_source_files_properties(
-+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/ps3_overlay.mm"
-+        "${PS3_IMGUI_DIR}/backends/imgui_impl_metal.mm"
-+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc" INCLUDE_DIRECTORIES "${PS3_IMGUI_DIR}")
-+    set_source_files_properties(
-+        "${PS3_IMGUI_DIR}/imgui.cpp" "${PS3_IMGUI_DIR}/imgui_draw.cpp"
-+        "${PS3_IMGUI_DIR}/imgui_tables.cpp" "${PS3_IMGUI_DIR}/imgui_widgets.cpp"
-+        PROPERTIES COMPILE_OPTIONS "-w" INCLUDE_DIRECTORIES "${PS3_IMGUI_DIR}")   # upstream code
-+    target_link_options(ps3recomp_runtime INTERFACE "LINKER:-u,_ps3_overlay_link_anchor")
-+    message(STATUS "  Overlay:      in-game menu enabled (ps3_overlay.mm, Dear ImGui)")
-+endif()
-+
-+if(PS3RECOMP_RSX_VULKAN)
-+    target_include_directories(ps3recomp_runtime PRIVATE "${PS3RECOMP_VULKAN_INCLUDE_DIR}")
-+    # PUBLIC: ps3recomp_host selects its backend on this definition.
-+    target_compile_definitions(ps3recomp_runtime PUBLIC PS3RECOMP_RSX_VULKAN)
-+    target_link_libraries(ps3recomp_runtime PUBLIC ${CMAKE_DL_LIBS})
-+    message(STATUS "  Vulkan:       RSX backend enabled (rsx_vulkan_backend.c, headers in ${PS3RECOMP_VULKAN_INCLUDE_DIR})")
-+endif()
-+
-+# cellVdec decodes H.264 / MPEG-2 through FFmpeg when this is on. libavcodec
-+# is loaded at run time (dlopen / LoadLibrary), never linked, so building needs
-+# only the FFmpeg headers, and a binary run where FFmpeg is absent -- or with
-+# PS3RECOMP_FFMPEG=0 -- keeps the callback-only decoders. FFmpeg stays a
-+# separate, user-supplied LGPL library. See libs/codec/ffmpeg_runtime.h.
-+option(PS3RECOMP_FFMPEG_RUNTIME "Decode media through FFmpeg loaded at run time (needs the FFmpeg headers)" OFF)
-+if(PS3RECOMP_FFMPEG_RUNTIME)
-+    find_path(PS3RECOMP_FFMPEG_INCLUDE_DIR libavcodec/avcodec.h)
-+    if(NOT PS3RECOMP_FFMPEG_INCLUDE_DIR)
-+        message(FATAL_ERROR "FFmpeg headers not found. Debian/Ubuntu: "
-+            "libavcodec-dev, Fedora: ffmpeg-free-devel, MSYS2: mingw-w64-x86_64-ffmpeg "
-+            "-- or pass -DPS3RECOMP_FFMPEG_INCLUDE_DIR=<dir containing libavcodec/avcodec.h>")
-+    endif()
-+    target_include_directories(ps3recomp_runtime PRIVATE "${PS3RECOMP_FFMPEG_INCLUDE_DIR}")
-+    target_compile_definitions(ps3recomp_runtime PRIVATE PS3RECOMP_FFMPEG_RUNTIME)
-+    target_link_libraries(ps3recomp_runtime PUBLIC ${CMAKE_DL_LIBS})
-+    message(STATUS "  FFmpeg:       run-time loaded (headers in ${PS3RECOMP_FFMPEG_INCLUDE_DIR})")
-+endif()
-+
-+# Native on-screen keyboard hosts for cellOskDialog (libs/misc/osk_native.h).
-+# All are off by default; without one the legacy cellOskDialog stub is used.
-+if(NOT WIN32 AND NOT APPLE)
-+    # No toolkit dialog: a dialog opens with its initial text and is confirmed
-+    # only through OSK_NATIVE_CONTROL_FILE (libs/misc/osk_headless.c).
-+    option(PS3RECOMP_NATIVE_OSK_HEADLESS "Build the headless native OSK host (mailbox-confirmed)" OFF)
-+    if(PS3RECOMP_NATIVE_OSK_HEADLESS)
-+        target_compile_definitions(ps3recomp_runtime PRIVATE PS3RECOMP_NATIVE_OSK_HEADLESS=1)
-+        message(STATUS "  OSK:          headless native host")
-+    endif()
-+endif()
-+
-+# ---------------------------------------------------------------------------
-+# Guest shaders on Metal: HLSL -> SPIR-V -> MSL
-+# ---------------------------------------------------------------------------
-+# The RSX decompilers emit HLSL for the D3D12 backend. Metal cannot compile
-+# that, so libs/video/rsx_shader_msl.cpp lowers it with glslang (HLSL ->
-+# SPIR-V) and spirv-cross (SPIR-V -> MSL). Both are optional: without them the
-+# module compiles to a stub, rsx_hlsl_to_msl_available() says so, and the
-+# Metal backend stays on its fixed-function path. The translation has no GPU
-+# in it, so it is built and tested on Linux as well -- that is where the
-+# decompilers' HLSL meets glslang's front end on every push.
-+#
-+#   macOS:  brew install glslang spirv-cross
-+#   Debian: apt install glslang-dev glslang-tools spirv-tools \
-+#                       libspirv-cross-c-shared-dev
-+#           (glslang-tools only because the packaged CMake config declares
-+#           the standalone binary as an imported target and fails to load
-+#           without it)
-+set(PS3RECOMP_MSL_TRANSLATION OFF)
-+if(UNIX)
-+    find_package(glslang CONFIG QUIET)
-+
-+    # spirv-cross's C API. Debian ships it as a shared library and Homebrew as
-+    # a static one, under different pkg-config names -- and pkg-config itself
-+    # is not a given on a Mac, so fall back to a plain header + library search.
-+    set(SPVC_OK OFF)
-+    find_package(PkgConfig QUIET)
-+    if(PkgConfig_FOUND)
-+        pkg_check_modules(SPVC QUIET spirv-cross-c-shared)
-+        if(NOT SPVC_FOUND)
-+            pkg_check_modules(SPVC QUIET spirv-cross-c)
-+        endif()
-+        if(SPVC_FOUND)
-+            set(SPVC_INC     ${SPVC_INCLUDE_DIRS})
-+            set(SPVC_LIBS    ${SPVC_LINK_LIBRARIES})
-+            set(SPVC_LIBDIRS ${SPVC_LIBRARY_DIRS})
-+            set(SPVC_OK ON)
-+        endif()
-+    endif()
-+    if(NOT SPVC_OK)
-+        find_path(SPVC_INC_DIR spirv_cross_c.h PATH_SUFFIXES spirv_cross)
-+        find_library(SPVC_LIB NAMES spirv-cross-c-shared spirv-cross-c)
-+        if(SPVC_INC_DIR AND SPVC_LIB)
-+            set(SPVC_INC  ${SPVC_INC_DIR})
-+            set(SPVC_LIBS ${SPVC_LIB})
-+            get_filename_component(SPVC_LIBDIRS "${SPVC_LIB}" DIRECTORY)
-+            set(SPVC_OK ON)
-+        endif()
-+    endif()
-+
-+    if(glslang_FOUND AND SPVC_OK
-+       AND TARGET glslang::glslang AND TARGET glslang::SPIRV)
-+        add_library(ps3recomp_msl_translation INTERFACE)
-+        target_compile_definitions(ps3recomp_msl_translation INTERFACE
-+            PS3RECOMP_HAVE_MSL_TRANSLATION=1)
-+        target_include_directories(ps3recomp_msl_translation INTERFACE ${SPVC_INC})
-+        target_link_libraries(ps3recomp_msl_translation INTERFACE
-+            glslang::glslang glslang::SPIRV ${SPVC_LIBS})
-+        if(TARGET glslang::glslang-default-resource-limits)
-+            target_link_libraries(ps3recomp_msl_translation INTERFACE
-+                glslang::glslang-default-resource-limits)
-+        endif()
-+        # A static spirv-cross C API (Homebrew's) needs the backends it was
-+        # built from, and neither pkg-config nor the library name says so:
-+        # pick up the static siblings next to it. The shared one carries
-+        # its own.
-+        if(SPVC_LIBS MATCHES "\\.a$")
-+            foreach(part msl glsl hlsl cpp reflect util core)
-+                find_library(SPVC_PART_${part} NAMES spirv-cross-${part}
-+                    HINTS ${SPVC_LIBDIRS} NO_DEFAULT_PATH)
-+                if(SPVC_PART_${part})
-+                    target_link_libraries(ps3recomp_msl_translation INTERFACE
-+                        ${SPVC_PART_${part}})
-+                endif()
-+            endforeach()
-+        endif()
-+        # The translator's identity in the MSL translation cache: a hash of its
-+        # sources, so a rebuild that changes nothing keeps the cached files and
-+        # an edit to the translator retires them. (Its build time did the
-+        # latter too, and threw the whole cache away on every rebuild.)
-+        set(_msl_sources libs/video/rsx_shader_msl.cpp libs/video/rsx_shader_msl.h)
-+        set(_msl_text "")
-+        foreach(f IN LISTS _msl_sources)
-+            file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${f}" _h)
-+            string(APPEND _msl_text "${_h}")
-+        endforeach()
-+        string(SHA256 _msl_id "${_msl_text}")
-+        string(SUBSTRING "${_msl_id}" 0 23 _msl_id)
-+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_msl_sources})
-+        target_compile_definitions(ps3recomp_msl_translation INTERFACE
-+            "PS3RECOMP_MSL_TRANSLATOR_ID=\"${_msl_id}\"")
-+        target_link_libraries(ps3recomp_runtime PRIVATE ps3recomp_msl_translation)
-+        set(PS3RECOMP_MSL_TRANSLATION ON)
-+        message(STATUS "  Shaders:      guest programs translated to MSL (glslang ${glslang_VERSION}, ${SPVC_LIBS})")
-+    else()
-+        message(STATUS "  Shaders:      glslang/spirv-cross not found; Metal backend stays fixed-function")
-+    endif()
-+endif()
-+
-+# Guest shaders on Vulkan: HLSL -> SPIR-V. glslang only -- Vulkan consumes
-+# SPIR-V, so spirv-cross is not needed. Without glslang
-+# libs/video/rsx_shader_spirv.cpp is a stub and the Vulkan backend stays on
-+# its fixed-function path.
-+if(PS3RECOMP_RSX_VULKAN)
-+    # The lookup above is POSIX-only (it also serves the Metal translation);
-+    # the opt-in Windows Vulkan backend looks glslang up on its own.
-+    if(WIN32 AND NOT glslang_FOUND)
-+        find_package(glslang CONFIG QUIET)
-+    endif()
-+    if(glslang_FOUND AND TARGET glslang::glslang AND TARGET glslang::SPIRV)
-+        set_source_files_properties(
-+            "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_shader_spirv.cpp"
-+            PROPERTIES COMPILE_DEFINITIONS PS3RECOMP_HAVE_SPIRV_TRANSLATION=1)
-+        target_link_libraries(ps3recomp_runtime PRIVATE glslang::glslang glslang::SPIRV)
-+        if(TARGET glslang::glslang-default-resource-limits)
-+            target_link_libraries(ps3recomp_runtime PRIVATE
-+                glslang::glslang-default-resource-limits)
-+        endif()
-+        set(PS3RECOMP_SPIRV_TRANSLATION ON)
-+        message(STATUS "  Vulkan:       guest programs available (glslang ${glslang_VERSION}); "
-+                       "opt in with PS3RECOMP_VK_GUEST_PROGRAMS=1")
-+    else()
-+        message(STATUS "  Vulkan:       glslang not found; guest programs unavailable")
-+    endif()
-+endif()
-+
-+# ---------------------------------------------------------------------------
-+# Compiler flags
-+# ---------------------------------------------------------------------------
-+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
-+    target_compile_options(ps3recomp_runtime PRIVATE
-+        -Wall -Wextra -Wno-unused-parameter
-+        -fno-strict-aliasing
-+        # No spontaneous fused multiply-add. MSVC never contracts, and x86-64
-+        # without -mfma has nothing to contract into, so every validated
-+        # result came from separate multiplies and adds; arm64 has FMA in
-+        # the base ISA and Clang fuses by default there. A PPC fmadd is
-+        # spelt as one where the lifter means one.
-+        -ffp-contract=off
-+        # Explicit, because the per-config defaults cannot be trusted: this
-+        # tree's caches carry CMAKE_C_FLAGS_RELEASE="" and CMAKE_CXX_FLAGS_RELEASE="",
-+        # and clang-cl with no /O flag compiles at /Od -- a "Release" runtime
-+        # was unoptimised without a word. Duplicating a default -O2 is harmless.
-+        # Every configuration but Debug, including none: a port configured
-+        # without CMAKE_BUILD_TYPE matched neither name and compiled the whole
-+        # runtime -- the FIFO walker, the draw engine, the MFC -- at -O0.
-+        $<$<NOT:$<CONFIG:Debug>>:-O2>
-+    )
-+    # SSE4.1 (any x86-64 since ~2008): pshufb/blendv for spu_shufb, the
-+    # hottest SPU op in lifted audio code. Probed rather than assumed: recent
-+    # Apple clang rejects the flag outright for arm64 ("unsupported option
-+    # '-msse4.1'"), which stops the whole runtime from building there.
-+    include(CheckCCompilerFlag)
-+    check_c_compiler_flag(-msse4.1 PS3RECOMP_HAS_MSSE41)
-+    if(PS3RECOMP_HAS_MSSE41)
-+        # Lifted consumers compile the same static-inline SPU helpers. Export
-+        # the runtime's existing ISA requirement so their fast path agrees.
-+        target_compile_options(ps3recomp_runtime PUBLIC -msse4.1)
-+    endif()
-+elseif(MSVC)
-+    # Real cl.exe -- clang-cl reports its id as Clang and is handled above.
-+    #
-+    # This does not currently build. The runtime and the lifted output use GCC/
-+    # Clang builtins that cl has no equivalent for, and the failure lands as a
-+    # wall of errors in whichever file the build happens to reach first rather
-+    # than as anything that names the cause. Say it here instead.
-+    message(WARNING
-+        "Building with cl.exe (MSVC). This is not currently supported.\n"
-+        "  The runtime uses __atomic_* builtins, __int128 and __builtin_bswap*, "
-+        "and the lifted output uses __int128 for the PPC 64x64 multiplies. "
-+        "cl has none of them.\n"
-+        "  Use clang-cl instead -- it consumes the MSVC headers and libraries, "
-+        "so nothing else about a Visual Studio build changes:\n"
-+        "    cmake -S . -B build -G Ninja "
-+        "-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl\n"
-+        "  See docs/BUILDING.md. Porting the intrinsics to cl is a welcome "
-+        "contribution; nothing else stands in the way.")
-+    target_compile_options(ps3recomp_runtime PRIVATE
-+        /W3 /wd4100 /wd4244 /wd4267 /wd4996
-+        /Zc:__cplusplus
-+        /experimental:c11atomics   # Enable C11 <stdatomic.h> support
-+    )
-+    target_compile_definitions(ps3recomp_runtime PRIVATE
-+        _CRT_SECURE_NO_WARNINGS
-+    )
-+endif()
-+
-+if(NOT MSVC AND NOT WIN32)
-+    # dladdr/Dl_info (runtime/platform/win32_backtrace.h) are GNU extensions
-+    # that glibc hides unless _GNU_SOURCE is set. g++ defines it implicitly,
-+    # so the C++ boot scaffold never noticed; a C file including the same
-+    # shim does not get it for free.
-+    target_compile_definitions(ps3recomp_runtime PRIVATE _GNU_SOURCE)
-+endif()
-+
-+# ---------------------------------------------------------------------------
-+# Tests
-+# ---------------------------------------------------------------------------
-+if(PS3RECOMP_BUILD_TESTS)
-+    include(CTest)
-+    # sync_stress is written directly against the Win32 threading API
-+    # (WaitForMultipleObjects, joinable HANDLEs, Interlocked*, CRITICAL_SECTION).
-+    # Off Windows all of that comes from runtime/platform/win32_compat.h, so
-+    # the suite runs everywhere -- and is the arm64 memory-model regression
-+    # net for the lv2 sync primitives.
-+    add_subdirectory(tests/sync_stress)
-+    # cellFiber switches contexts with Windows fibers on Windows and ucontext
-+    # everywhere else. Apple deprecated the ucontext routines and gates both
-+    # them and the shape of ucontext_t on _XOPEN_SOURCE, so whether that path
-+    # works on arm64 is a question to answer rather than assume.
-+    add_subdirectory(tests/fiber_switch)
-+    # The AArch64 switch as a standalone unit: a two-sided ABI probe, the
-+    # guard-page layout, thread pinning and the fail-closed invariants. It
-+    # compiles the backend itself, so it runs whether or not the runtime
-+    # selects it -- Apple arm64 is the only host its assembly implements.
-+    if(_ps3_fiber_arm64)
-+        add_subdirectory(tests/host_fiber)
-+    endif()
-+    # Syscall 14's address/flags classification as a plain unit test: the
-+    # check is pure, so the test links one runtime translation unit
-+    # (lv2_lock_line.c) and nothing else.
-+    add_subdirectory(tests/syscalls)
-+    # cellVdec through its guest API: the callback-only decoder always, and
-+    # real H.264 / MPEG-2 decode when FFmpeg is on (libs/codec/tests).
-+    add_subdirectory(libs/codec/tests)
-+    # cellGcm's FIFO walker without a backend: where GET_REPORT writes for
-+    # each report DMA context. Links the runtime like the POSIX host below.
-+    if(UNIX)
-+        add_subdirectory(tests/gcm_reports)
-+        # The per-call tile and zcull log lines, gated on PS3_VERBOSE.
-+        add_subdirectory(tests/gcm_tile_log)
-+        # The same walker's JUMP decode: the old and the new form.
-+        add_subdirectory(tests/gcm_fifo_jump)
-+    endif()
-+    # The guest write watch (default off) on synthetic guest memory.
-+    add_executable(test_vm_write_watch tests/test_vm_write_watch.c runtime/memory/vm_watch.c)
-+    target_include_directories(test_vm_write_watch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-+    if(NOT WIN32)
-+        target_link_libraries(test_vm_write_watch PRIVATE Threads::Threads)
-+    endif()
-+    add_test(NAME vm_write_watch COMMAND test_vm_write_watch)
-+    add_test(NAME vm_write_watch_off COMMAND test_vm_write_watch off)
-+    add_test(NAME vm_write_watch_strict COMMAND test_vm_write_watch strict)
-+    set_tests_properties(vm_write_watch vm_write_watch_off vm_write_watch_strict PROPERTIES TIMEOUT 60)
-+    set_tests_properties(vm_write_watch_strict PROPERTIES WILL_FAIL TRUE)
-+    # Preservation sessions (copy on first write) of the write watch.
-+    add_executable(test_vm_preserve tests/test_vm_preserve.c runtime/memory/vm_watch.c)
-+    target_include_directories(test_vm_preserve PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-+    if(NOT WIN32)
-+        target_link_libraries(test_vm_preserve PRIVATE Threads::Threads)
-+    endif()
-+    add_test(NAME vm_preserve COMMAND test_vm_preserve)
-+    set_tests_properties(vm_preserve PROPERTIES TIMEOUT 60)
-+    # PS3_LOG_FIRST, the saturating counter behind the "first n times" log lines.
-+    add_executable(test_log_first tests/test_log_first.c)
-+    target_include_directories(test_log_first PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-+    add_test(NAME log_first COMMAND test_log_first)
-+
-+    if(NOT WIN32)
-+        # The vector single-precision ops against the exact per-lane references.
-+        add_executable(test_spu_float_exact
-+            runtime/spu/tests/test_spu_float_exact.c)
-+        target_include_directories(test_spu_float_exact PRIVATE include runtime/spu)
-+        target_compile_options(test_spu_float_exact PRIVATE -UNDEBUG)
-+        target_link_libraries(test_spu_float_exact PRIVATE m)
-+        add_test(NAME spu_float_exact COMMAND test_spu_float_exact)
-+        set_tests_properties(spu_float_exact PROPERTIES TIMEOUT 300)
-+        # The vector forms against the scalar per-lane forms, directly.
-+        add_executable(test_spu_float_vector_scalar
-+            runtime/spu/tests/test_spu_float_vector_scalar.c)
-+        target_include_directories(test_spu_float_vector_scalar PRIVATE include runtime/spu)
-+        target_compile_options(test_spu_float_vector_scalar PRIVATE -UNDEBUG)
-+        target_link_libraries(test_spu_float_vector_scalar PRIVATE m)
-+        add_test(NAME spu_float_vector_scalar COMMAND test_spu_float_vector_scalar 4)
-+        set_tests_properties(spu_float_vector_scalar PROPERTIES TIMEOUT 300)
-+        # On x86 both take the ISA the runtime and lifted code are built for, so the SSE4.1
-+        # vector form is the one under test; no contraction, as in the runtime.
-+        if(PS3RECOMP_HAS_MSSE41)
-+            target_compile_options(test_spu_float_exact PRIVATE -msse4.1 -ffp-contract=off)
-+            target_compile_options(test_spu_float_vector_scalar PRIVATE -msse4.1 -ffp-contract=off)
-+        endif()
-+
-+        # The interpreter's op/immediate decode at the opcode-width and
-+        # immediate-form boundaries, against ISA-layout encodings.
-+        add_executable(test_spu_decode
-+            runtime/spu/tests/test_spu_decode.c)
-+        target_include_directories(test_spu_decode PRIVATE include runtime/spu)
-+        target_compile_options(test_spu_decode PRIVATE -UNDEBUG)
-+        target_link_libraries(test_spu_decode PRIVATE m)
-+        add_test(NAME spu_decode COMMAND test_spu_decode)
-+        set_tests_properties(spu_decode PROPERTIES TIMEOUT 30)
-+
-+        # Numeric edge cases of the conversion, double-extension and estimate
-+        # helpers (cflts/cfltu, fesd/frds, fi/frest).
-+        add_executable(test_spu_numeric_semantics
-+            runtime/spu/tests/test_spu_numeric_semantics.c)
-+        target_include_directories(test_spu_numeric_semantics PRIVATE include runtime/spu)
-+        target_compile_options(test_spu_numeric_semantics PRIVATE -UNDEBUG)
-+        target_link_libraries(test_spu_numeric_semantics PRIVATE m)
-+        add_test(NAME spu_numeric_semantics COMMAND test_spu_numeric_semantics)
-+        set_tests_properties(spu_numeric_semantics PROPERTIES TIMEOUT 30)
-+
-+        # fi and cflts (NEON on ARM64) against their scalar references, in the
-+        # default FPCR and under round-toward-zero plus flush-to-zero.
-+        add_executable(test_spu_fi_cflts_neon
-+            runtime/spu/tests/test_spu_fi_cflts_neon.c)
-+        target_include_directories(test_spu_fi_cflts_neon PRIVATE include runtime/spu)
-+        target_compile_options(test_spu_fi_cflts_neon PRIVATE -UNDEBUG)
-+        target_link_libraries(test_spu_fi_cflts_neon PRIVATE m)
-+        add_test(NAME spu_fi_cflts_neon COMMAND test_spu_fi_cflts_neon)
-+        set_tests_properties(spu_fi_cflts_neon PROPERTIES TIMEOUT 300)
-+
-+        add_executable(test_spu_lockline_wait
-+            runtime/spu/tests/test_spu_lockline_wait.c)
-+        target_include_directories(test_spu_lockline_wait PRIVATE include)
-+        target_compile_options(test_spu_lockline_wait PRIVATE -UNDEBUG)
-+        target_link_libraries(test_spu_lockline_wait PRIVATE Threads::Threads)
-+        add_test(NAME spu_lockline_wait COMMAND test_spu_lockline_wait)
-+        set_tests_properties(spu_lockline_wait PROPERTIES TIMEOUT 15)
-+
-+    endif()
-+    add_executable(test_rsx_present_policy tests/test_rsx_present_policy.c)
-+    target_include_directories(test_rsx_present_policy PRIVATE
-+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video")
-+    add_test(NAME rsx_present_policy COMMAND test_rsx_present_policy)
-+
-+    add_executable(test_rsx_gpu_wait tests/test_rsx_gpu_wait.c)
-+    target_include_directories(test_rsx_gpu_wait PRIVATE
-+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video")
-+    add_test(NAME rsx_gpu_wait COMMAND test_rsx_gpu_wait)
-+    add_executable(test_rsx_fence_wait tests/test_rsx_fence_wait.c)
-+    target_include_directories(test_rsx_fence_wait PRIVATE
-+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video")
-+    add_test(NAME rsx_fence_wait COMMAND test_rsx_fence_wait)
-+
-+    # vmx_fmaf (fused multiply-add without a libm call per lane) against fmaf.
-+    # Without -mfma it takes the double-rounding path; with it, the builtin.
-+    add_executable(test_vmx_fmaf tests/test_vmx_fmaf.c)
-+    target_compile_options(test_vmx_fmaf PRIVATE -UNDEBUG)
-+    if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-+        target_compile_options(test_vmx_fmaf PRIVATE -mno-fma)
-+    endif()
-+    if(NOT WIN32)
-+        target_link_libraries(test_vmx_fmaf PRIVATE m)
-+    endif()
-+    add_test(NAME vmx_fmaf COMMAND test_vmx_fmaf)
-+    set_tests_properties(vmx_fmaf PROPERTIES TIMEOUT 120)
-+
-+    # Current colors are explicit shader inputs even when they equal the
-+    # hardware default; exercise both compact fetch entry points without a GPU.
-+    add_executable(test_vertex_current_color
-+        libs/video/tests/test_vertex_current_color.c
-+        libs/video/rsx_vertex_compact.c
-+        libs/video/rsx_dispatch.c)
-+    target_include_directories(test_vertex_current_color PRIVATE include libs/video)
-+    add_test(NAME vertex_current_color COMMAND test_vertex_current_color)
-+
-+    # cellAudio's mixer pacing decision (libs/audio/audio_pace.h) against a
-+    # simulated clock and device queue: pure, so no runtime and no host audio.
-+    # The pacing is POSIX-only (WASAPI is untouched) and so is the test's clock.
-+    if(NOT WIN32)
-+        add_executable(test_audio_pace libs/audio/tests/test_audio_pace.c)
-+        add_test(NAME audio_pace COMMAND test_audio_pace)
-+    endif()
-+    # The clock GET_REPORT stamps reports with, and its drain-time scale.
-+    add_executable(test_gcm_report_clock libs/video/tests/test_gcm_report_clock.c)
-+    target_include_directories(test_gcm_report_clock PRIVATE include libs/video)
-+    if(NOT MSVC)
-+        target_link_libraries(test_gcm_report_clock PRIVATE m)
-+    endif()
-+    add_test(NAME gcm_report_clock COMMAND test_gcm_report_clock)
-+    # Vertex dedupe: the direct-map, identity and hash paths give the same
-+    # unique references and occurrence map as a naive reference.
-+    add_executable(test_vertex_remap
-+        libs/video/tests/test_vertex_remap.c
-+        libs/video/rsx_vertex_compact.c
-+        libs/video/rsx_dispatch.c)
-+    target_include_directories(test_vertex_remap PRIVATE include libs/video)
-+    add_test(NAME vertex_remap COMMAND test_vertex_remap)
-+    add_test(NAME vertex_remap_hash COMMAND test_vertex_remap)
-+    set_tests_properties(vertex_remap_hash PROPERTIES ENVIRONMENT PS3RECOMP_VTX_REMAP_HASH=1)
-+
-+
-+    find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
-+    if(Python3_Interpreter_FOUND)
-+        add_test(NAME ppu_hle_toc
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_ppu_hle_toc.py")
-+        add_test(NAME ppu_function_splice
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_ppu_function_splice.py")
-+        add_test(NAME check_public_tree
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_check_public_tree.py")
-+        add_test(NAME fetch_sdk_pins
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_fetch_sdk_pins.py")
-+        add_test(NAME spinlock_word_width
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spinlock_word_width.py")
-+        add_test(NAME spurs_task_exit_code_initialize
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spurs_task_exit_code_initialize.py")
-+        add_test(NAME spurs_taskset_size
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spurs_taskset_size.py")
-+        add_test(NAME spu_sdcrz
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spu_sdcrz.py")
-+        add_test(NAME spu_dma_repeat
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spu_dma_repeat.py")
-+        add_test(NAME ppu_thread_syscall_slots
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_ppu_thread_syscall_slots.py")
-+        add_test(NAME spu_lifter_invalid_dp
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spu_lifter_invalid_dp.py")
-+        add_test(NAME spu_lifter_cfl_scale
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spu_lifter_cfl_scale.py")
-+    endif()
-+    if(NOT WIN32)
-+        find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
-+        if(Python3_Interpreter_FOUND)
-+            add_test(NAME spu_interpreter_mpyui
-+                COMMAND "${Python3_EXECUTABLE}"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spu_interpreter_mpyui.py")
-+            add_test(NAME spu_interpreter_double_arithmetic
-+                COMMAND "${Python3_EXECUTABLE}"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spu_interpreter_double_arithmetic.py")
-+            add_test(NAME spu_interpreter_rothmi
-+                COMMAND "${Python3_EXECUTABLE}"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spu_interpreter_rothmi.py")
-+            add_test(NAME spu_interpreter_xorbi
-+                COMMAND "${Python3_EXECUTABLE}"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_spu_interpreter_xorbi.py")
-+            add_test(NAME ppu_ctr64
-+                COMMAND "${Python3_EXECUTABLE}"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_ppu_ctr64.py")
-+            add_test(NAME spu_fnms_zero_extended
-+                COMMAND "${Python3_EXECUTABLE}"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spu_fnms_zero_extended.py")
-+        endif()
-+    endif()
-+    find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
-+    if(Python3_Interpreter_FOUND)
-+        add_test(NAME loaded_image_memory
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_loaded_image_memory.py")
-+        add_test(NAME loader_memory_domain
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_loader_memory_domain.py")
-+        add_test(NAME mmapper_hle_heap
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_mmapper_hle_heap.py")
-+        add_test(NAME user_memory_domain
-+            COMMAND "${Python3_EXECUTABLE}"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_user_memory_domain.py")
-+    endif()
-+endif()
-+
-+# Vulkan backend bring-up smoke test (Linux and Windows): loader, optional
-+# window, pump, present and shutdown, twice, with no command stream.
-+if(PS3RECOMP_RSX_VULKAN)
-+    add_executable(test_vulkan_backend_smoke
-+        libs/video/tests/test_vulkan_backend_smoke.c
-+        runtime/host/host_stubs.c
-+    )
-+    target_link_libraries(test_vulkan_backend_smoke PRIVATE ps3recomp_runtime)
-+    if(NOT WIN32)
-+        target_link_libraries(test_vulkan_backend_smoke PRIVATE m)
-+    endif()
-+    target_include_directories(test_vulkan_backend_smoke PRIVATE
-+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+        "${PS3RECOMP_VULKAN_INCLUDE_DIR}"
-+    )
-+    set_target_properties(test_vulkan_backend_smoke PROPERTIES LINKER_LANGUAGE CXX)
-+endif()
-+
-+# ---------------------------------------------------------------------------
-+# POSIX host harness
-+# ---------------------------------------------------------------------------
-+# Drives the cellGcm -> RSX -> backend bridge with no lifted game, so a backend
-+# can be brought up and regression-tested without a game binary or a recompiler
-+# run. Builds on any POSIX host: it picks Metal on Apple and the null backend's
-+# headless software path everywhere else, so Linux -- which has no real backend
-+# yet -- can still run the whole guest command stream end to end in CI.
-+if(UNIX)
-+    add_executable(ps3recomp_host
-+        runtime/host/host_posix.c
-+        runtime/host/host_stubs.c
-+    )
-+    target_link_libraries(ps3recomp_host PRIVATE ps3recomp_runtime)
-+    if(NOT WIN32)
-+        # glibc keeps the math functions in a separate library; MSVC does not.
-+        target_link_libraries(ps3recomp_host PRIVATE m)
-+    endif()
-+    target_include_directories(ps3recomp_host PRIVATE
-+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+    )
-+    # The runtime carries C++ (and, with translation on, spirv-cross), so the
-+    # C++ driver must do the final link or the standard library goes missing.
-+    set_target_properties(ps3recomp_host PROPERTIES LINKER_LANGUAGE CXX)
-+
-+    # Guest shader translation, decompilers -> HLSL -> MSL, with no GPU: the
-+    # regression net for the Metal backend's shader path on every platform.
-+    if(PS3RECOMP_MSL_TRANSLATION)
-+        add_executable(test_shader_msl
-+            libs/video/tests/test_shader_msl.c
-+            libs/video/rsx_shader_msl.cpp
-+            libs/video/rsx_vp_decompiler.c
-+            libs/video/rsx_fp_decompiler.c
-+        )
-+        target_include_directories(test_shader_msl PRIVATE
-+            "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+        )
-+        target_link_libraries(test_shader_msl PRIVATE ps3recomp_msl_translation)
-+
-+        # The polygon offset through the engine and the Metal backend on the
-+        # GPU; the guest programs need the translation above.
-+        if(APPLE)
-+            add_executable(test_metal_poly_offset
-+                libs/video/tests/test_metal_poly_offset.m
-+                libs/video/rsx_tiling.c
-+                libs/video/rsx_shader_msl.cpp
-+                libs/video/rsx_dispatch.c
-+                libs/video/rsx_vertex_compact.c
-+                libs/video/rsx_texture_layout.c
-+                libs/video/rsx_vp_decompiler.c
-+                libs/video/rsx_fp_decompiler.c
-+            )
-+            set_source_files_properties(
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/tests/test_metal_poly_offset.m"
-+                PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-+            target_include_directories(test_metal_poly_offset PRIVATE
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+            )
-+            target_link_libraries(test_metal_poly_offset PRIVATE
-+                ps3recomp_msl_translation
-+                "-framework Metal" "-framework QuartzCore" "-framework AppKit")
-+            # Only what the engine and the backend reach; the rest of the
-+            # runtime is not linked in.
-+            target_link_options(test_metal_poly_offset PRIVATE "-Wl,-dead_strip")
-+
-+            # The depth-bounds test, which Metal does not have, emulated in
-+            # the fragment program; the same way.
-+            add_executable(test_metal_depth_bounds
-+                libs/video/tests/test_metal_depth_bounds.m
-+                libs/video/rsx_shader_msl.cpp
-+                libs/video/rsx_dispatch.c
-+                libs/video/rsx_vertex_compact.c
-+                libs/video/rsx_texture_layout.c
-+                libs/video/rsx_vp_decompiler.c
-+                libs/video/rsx_fp_decompiler.c
-+                libs/video/rsx_tiling.c
-+            )
-+            set_source_files_properties(
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/tests/test_metal_depth_bounds.m"
-+                PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-+            target_include_directories(test_metal_depth_bounds PRIVATE
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+            )
-+            target_link_libraries(test_metal_depth_bounds PRIVATE
-+                ps3recomp_msl_translation
-+                "-framework Metal" "-framework QuartzCore" "-framework AppKit")
-+            target_link_options(test_metal_depth_bounds PRIVATE "-Wl,-dead_strip")
-+
-+            # SET_ZMIN_MAX_CONTROL's depth clamp, the same way.
-+            add_executable(test_metal_depth_clamp
-+                libs/video/tests/test_metal_depth_clamp.m
-+                libs/video/rsx_shader_msl.cpp
-+                libs/video/rsx_dispatch.c
-+                libs/video/rsx_vertex_compact.c
-+                libs/video/rsx_texture_layout.c
-+                libs/video/rsx_vp_decompiler.c
-+                libs/video/rsx_fp_decompiler.c
-+                libs/video/rsx_tiling.c
-+            )
-+            set_source_files_properties(
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/tests/test_metal_depth_clamp.m"
-+                PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-+            target_include_directories(test_metal_depth_clamp PRIVATE
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+            )
-+            target_link_libraries(test_metal_depth_clamp PRIVATE
-+                ps3recomp_msl_translation
-+                "-framework Metal" "-framework QuartzCore" "-framework AppKit")
-+            target_link_options(test_metal_depth_clamp PRIVATE "-Wl,-dead_strip")
-+
-+            # Point size (SET_POINT_SIZE, the output mask's point-size bit)
-+            # through the engine and the Metal backend: one point drawn, the
-+            # pixels it lit counted.
-+            add_executable(test_metal_point_size
-+                libs/video/tests/test_metal_point_size.m
-+                libs/video/rsx_shader_msl.cpp
-+                libs/video/rsx_dispatch.c
-+                libs/video/rsx_vertex_compact.c
-+                libs/video/rsx_texture_layout.c
-+                libs/video/rsx_vp_decompiler.c
-+                libs/video/rsx_fp_decompiler.c
-+                libs/video/rsx_tiling.c
-+            )
-+            set_source_files_properties(
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/tests/test_metal_point_size.m"
-+                PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-+            target_include_directories(test_metal_point_size PRIVATE
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+            )
-+            target_link_libraries(test_metal_point_size PRIVATE
-+                ps3recomp_msl_translation
-+                "-framework Metal" "-framework QuartzCore" "-framework AppKit")
-+            target_link_options(test_metal_point_size PRIVATE "-Wl,-dead_strip")
-+        endif()
-+    endif()
-+
-+    # The HLSL -> SPIR-V translation cache, memory and disk. Needs glslang
-+    # only, no GPU.
-+    if(PS3RECOMP_SPIRV_TRANSLATION)
-+        add_executable(test_shader_spirv
-+            libs/video/tests/test_shader_spirv.c
-+            libs/video/rsx_shader_spirv.cpp
-+        )
-+        target_include_directories(test_shader_spirv PRIVATE
-+            "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+        )
-+        target_link_libraries(test_shader_spirv PRIVATE glslang::glslang glslang::SPIRV)
-+        if(TARGET glslang::glslang-default-resource-limits)
-+            target_link_libraries(test_shader_spirv PRIVATE
-+                glslang::glslang-default-resource-limits)
-+        endif()
-+        set_target_properties(test_shader_spirv PROPERTIES LINKER_LANGUAGE CXX)
-+
-+        # Direct and read-back engine presents leave the same frame
-+        # (PS3RECOMP_VK_DIRECT_PRESENT). Needs a Vulkan device (lavapipe in
-+        # CI); skips without one.
-+        if(SDL2_FOUND)
-+            add_executable(test_vulkan_direct_present
-+                libs/video/tests/test_vulkan_direct_present.c
-+                libs/video/rsx_shader_spirv.cpp
-+                libs/video/rsx_draw_engine.c
-+                libs/video/rsx_dispatch.c
-+                libs/video/rsx_vertex_compact.c
-+                libs/video/rsx_vertex_fetch.c
-+                libs/video/rsx_texture_layout.c
-+                libs/video/rsx_vp_decompiler.c
-+                libs/video/rsx_fp_decompiler.c
-+                libs/video/rsx_tiling.c
-+            )
-+            set_source_files_properties(
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/tests/test_vulkan_direct_present.c"
-+                PROPERTIES COMPILE_DEFINITIONS PS3RECOMP_RSX_VULKAN=1)
-+            target_include_directories(test_vulkan_direct_present PRIVATE
-+                "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+                "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+            )
-+            if(TARGET SDL2::SDL2)
-+                target_link_libraries(test_vulkan_direct_present PRIVATE SDL2::SDL2)
-+            else()
-+                target_include_directories(test_vulkan_direct_present PRIVATE ${SDL2_INCLUDE_DIRS})
-+                target_link_libraries(test_vulkan_direct_present PRIVATE ${SDL2_LIBRARIES})
-+            endif()
-+            target_link_libraries(test_vulkan_direct_present PRIVATE
-+                glslang::glslang glslang::SPIRV ${CMAKE_DL_LIBS} Threads::Threads m)
-+            if(TARGET glslang::glslang-default-resource-limits)
-+                target_link_libraries(test_vulkan_direct_present PRIVATE
-+                    glslang::glslang-default-resource-limits)
-+            endif()
-+            set_target_properties(test_vulkan_direct_present PROPERTIES LINKER_LANGUAGE CXX)
-+        endif()
-+    endif()
-+endif()
-+
-+# ---------------------------------------------------------------------------
-+# PPU boot smoke title
-+# ---------------------------------------------------------------------------
-+# The one target that LINKS AND RUNS the PPU boot scaffold. runtime/ppu/ is the
-+# game-agnostic boot path every port is built on, and nothing here has ever
-+# built it: it #includes the lifter's per-game ppu_recomp.h, so
-+# tools/check_ppu_scaffold.py compiles it against a stub header and stops
-+# there. Compiling is not running, and on POSIX the loader, the NID bridge, the
-+# lv2 syscalls, guest threads, the frame clock and the RSX backend had never
-+# once run together.
-+#
-+# runtime/ppu/tests/smoke/ supplies what was missing: a hand-written program in
-+# the lifter's ABI, and tools/make_smoke_elf.py writes both the PPU ELF it is
-+# loaded from and the ppu_recomp.h it compiles against -- the header from
-+# ppu_lifter.py's own HEADER_PREAMBLE, so the synthetic title cannot drift away
-+# from the ABI a real one gets.
-+#
-+# The HLE NID table is generated exactly as a port generates it, so the smoke
-+# title's firmware imports resolve through the same bridge a game's do.
-+if(UNIX)
-+    find_package(Python3 COMPONENTS Interpreter QUIET)
-+    if(NOT Python3_Interpreter_FOUND)
-+        message(STATUS "  Boot smoke:   no python3; ps3recomp_boot_smoke not built")
-+    else()
-+        set(SMOKE_GEN "${CMAKE_CURRENT_BINARY_DIR}/smoke")
-+
-+        add_custom_command(
-+            OUTPUT "${SMOKE_GEN}/smoke.elf" "${SMOKE_GEN}/ppu_recomp.h"
-+            COMMAND "${Python3_EXECUTABLE}"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_smoke_elf.py"
-+                    --out    "${SMOKE_GEN}/smoke.elf"
-+                    --header "${SMOKE_GEN}/ppu_recomp.h"
-+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_smoke_elf.py"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/ppu_lifter.py"
-+            COMMENT "Generating the smoke title's image and ppu_recomp.h")
-+
-+        add_custom_command(
-+            OUTPUT "${SMOKE_GEN}/ppu_hle_nids.cpp"
-+            COMMAND "${Python3_EXECUTABLE}"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_hle_nids.py"
-+                    --out "${SMOKE_GEN}/ppu_hle_nids.cpp" --all
-+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_hle_nids.py"
-+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/nid_database.py"
-+            COMMENT "Generating the HLE NID -> handler table")
-+
-+        add_executable(ps3recomp_boot_smoke
-+            runtime/ppu/tests/boot_main.cpp
-+            runtime/ppu/tests/smoke/smoke_recomp.c
-+            runtime/ppu/ppu_loader.cpp
-+            runtime/ppu/ppu_hle.cpp
-+            runtime/ppu/ppu_fs.cpp
-+            runtime/ppu/ppu_sysprx.cpp
-+            "${SMOKE_GEN}/ppu_hle_nids.cpp"
-+            "${SMOKE_GEN}/ppu_recomp.h"
-+        )
-+        target_include_directories(ps3recomp_boot_smoke PRIVATE
-+            "${SMOKE_GEN}"                                  # the generated ppu_recomp.h
-+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
-+            "${CMAKE_CURRENT_SOURCE_DIR}/runtime/ppu"
-+            "${CMAKE_CURRENT_SOURCE_DIR}/runtime/spu"
-+            "${CMAKE_CURRENT_SOURCE_DIR}/runtime/memory"
-+            "${CMAKE_CURRENT_SOURCE_DIR}/runtime/syscalls"
-+            "${CMAKE_CURRENT_SOURCE_DIR}/runtime/platform"
-+            "${CMAKE_CURRENT_SOURCE_DIR}/libs/video"
-+        )
-+        target_link_libraries(ps3recomp_boot_smoke PRIVATE ps3recomp_runtime)
-+        set_target_properties(ps3recomp_boot_smoke PROPERTIES LINKER_LANGUAGE CXX)
-+
-+        # Where the runnable image lands, so CI and a developer both say
-+        #   ./build/ps3recomp_boot_smoke build/smoke/smoke.elf
-+        message(STATUS "  Boot smoke:   ps3recomp_boot_smoke + smoke/smoke.elf")
-+
-+        # The same lift again, arranged the way a port's own tree arranges one:
-+        # the generated ppu_recomp.h and the lifted source in one directory,
-+        # which is what templates/project wants for -DRECOMP_DIR. The header is
-+        # generated into the build tree and the source lives in the repository,
-+        # so a directory holding both has to be made rather than pointed at.
-+        #
-+        # This is what lets CI build the project template against a real lift
-+        # and run it -- the check that a port started from templates/project
-+        # still boots, on a platform where it can be run.
-+        set(SMOKE_LIFT "${SMOKE_GEN}/lift")
-+        set(SMOKE_LIFT_SRC
-+            "${CMAKE_CURRENT_SOURCE_DIR}/runtime/ppu/tests/smoke/smoke_recomp.c")
-+        add_custom_command(
-+            OUTPUT "${SMOKE_LIFT}/ppu_recomp.h" "${SMOKE_LIFT}/smoke_recomp.c"
-+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${SMOKE_LIFT}"
-+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-+                    "${SMOKE_GEN}/ppu_recomp.h" "${SMOKE_LIFT}/ppu_recomp.h"
-+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-+                    "${SMOKE_LIFT_SRC}" "${SMOKE_LIFT}/smoke_recomp.c"
-+            DEPENDS "${SMOKE_GEN}/ppu_recomp.h" "${SMOKE_LIFT_SRC}"
-+            COMMENT "Staging the smoke title's lift as a RECOMP_DIR")
-+        add_custom_target(ps3recomp_smoke_lift ALL
-+            DEPENDS "${SMOKE_LIFT}/ppu_recomp.h" "${SMOKE_LIFT}/smoke_recomp.c")
-+        message(STATUS "  Smoke lift:   smoke/lift (a RECOMP_DIR for templates/project)")
-+    endif()
-+endif()
-+
-+# ---------------------------------------------------------------------------
-+# Install
-+# ---------------------------------------------------------------------------
-+install(TARGETS ps3recomp_runtime
-+    ARCHIVE DESTINATION lib
-+    LIBRARY DESTINATION lib
-+)
-+
-+install(DIRECTORY include/ps3emu
-+    DESTINATION include
-+    FILES_MATCHING PATTERN "*.h"
-+)
-+
-+# ---------------------------------------------------------------------------
-+# Summary
-+# ---------------------------------------------------------------------------
-+message(STATUS "")
-+message(STATUS "ps3recomp runtime v${PROJECT_VERSION}")
-+message(STATUS "  C compiler:   ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")
-+message(STATUS "  C++ compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
-+message(STATUS "  Build type:   ${CMAKE_BUILD_TYPE}")
-+message(STATUS "")
 diff --git a/include/ps3emu/host_nice.h b/include/ps3emu/host_nice.h
 new file mode 100644
 index 00000000..51753107
@@ -1801,7 +695,7 @@ index 49e13905..24f12d08 100644
  s32 cellKbSetReadMode(u32 port_no, u32 rmode);
  s32 cellKbSetCodeType(u32 port_no, u32 codetype);
 diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
-index ab241cfa..42f2330a 100644
+index ab241cfa..bb1dcbe6 100644
 --- a/libs/input/cellPad.c
 +++ b/libs/input/cellPad.c
 @@ -9,6 +9,36 @@
@@ -2046,13 +940,13 @@ index ab241cfa..42f2330a 100644
 +    }
 +    return s;
 +}
- 
--/* The two host motor levels (0-65535) for a PS3 actuator request. */
--static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
++
 +/* The in-game menu (ps3_overlay.mm): rumble strength in percent, 0 = off. */
 +int  cellPad_host_rumble_strength(void)       { return pad_rumble_strength(); }
 +void cellPad_host_set_rumble_strength(int pct) { s_rumble_pct = pct < 0 ? 0 : pct > 200 ? 200 : pct; }
-+
+ 
+-/* The two host motor levels (0-65535) for a PS3 actuator request. */
+-static void pad_rumble_levels(u8 small_on, u8 large, u16* lo, u16* hi)
 +/* The two host motor levels (0-65535) for a PS3 actuator request, at `pct`
 + * percent strength. */
 +static void pad_rumble_levels(u8 small_on, u8 large, int pct, u16* lo, u16* hi)
@@ -2628,7 +1522,23 @@ index ab241cfa..42f2330a 100644
      }
      memset(s_sdl_controllers, 0, sizeof(s_sdl_controllers));
      for (int p = 0; p < PAD_MAX_HOST_PORTS; p++) s_sdl_ids[p] = -1;
-@@ -789,6 +1362,467 @@ static unsigned long long pad_now_ms(void)
+@@ -758,6 +1331,15 @@ static void pad_shutdown_backend(void)
+ 
+ #endif /* PAD_BACKEND_SDL2 */
+ 
++#if !PAD_BACKEND_SDL2
++/* Port-facing helper also picked up by gen_hle_nids.py: without SDL2 there
++ * is no controller-type query, so report no controller. */
++int cellPad_host_controller_kind(void)
++{
++    return 0;
++}
++#endif
++
+ /* ---------------------------------------------------------------------------
+  * Poll dispatcher
+  * -----------------------------------------------------------------------*/
+@@ -789,6 +1371,467 @@ static unsigned long long pad_now_ms(void)
  #endif
  }
  
@@ -3096,7 +2006,7 @@ index ab241cfa..42f2330a 100644
  static void pad_poll_backend(void)
  {
      static unsigned long long s_last_ms = 0;
-@@ -806,7 +1840,20 @@ static void pad_poll_backend(void)
+@@ -806,7 +1849,20 @@ static void pad_poll_backend(void)
  #elif PAD_BACKEND_SDL2
      pad_poll_sdl2();
  #endif
@@ -3117,7 +2027,7 @@ index ab241cfa..42f2330a 100644
      pad_track_assign();
      pad_unlock();
  }
-@@ -829,6 +1876,7 @@ s32 cellPadInit(u32 max_connect)
+@@ -829,6 +1885,7 @@ s32 cellPadInit(u32 max_connect)
      if (max_connect == 0 || max_connect > 127)
          return CELL_PAD_ERROR_INVALID_PARAMETER;
  
@@ -3125,7 +2035,7 @@ index ab241cfa..42f2330a 100644
      s_pad_initialized = 1;
      s_max_connect = max_connect > CELL_PAD_MAX_PORT_NUM ? CELL_PAD_MAX_PORT_NUM : max_connect;
      memset(s_port_setting, 0, sizeof(s_port_setting));
-@@ -1496,18 +2544,26 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1496,18 +2553,26 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  
      param = GUEST_PTR(param, CellPadActParam*);
  
@@ -3157,7 +2067,7 @@ index ab241cfa..42f2330a 100644
          XINPUT_VIBRATION vib;
          vib.wLeftMotorSpeed  = (WORD)lo;
          vib.wRightMotorSpeed = (WORD)hi;
-@@ -1516,11 +2572,15 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+@@ -1516,11 +2581,15 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
  #endif
  
  #if PAD_BACKEND_SDL2
@@ -8551,7 +7461,7 @@ index 00000000..b53d83cf
 +
 +#endif /* PS3RECOMP_PS3_OVERLAY_SETTINGS_H */
 diff --git a/libs/video/rsx_draw_engine.c b/libs/video/rsx_draw_engine.c
-index f8a97a62..cfc6c967 100644
+index f8a97a62..edf1a84e 100644
 --- a/libs/video/rsx_draw_engine.c
 +++ b/libs/video/rsx_draw_engine.c
 @@ -17,6 +17,16 @@
@@ -9636,7 +8546,7 @@ index f8a97a62..cfc6c967 100644
      for (u32 b = 0; b < dc.n_arr && dc.fetch_ok; b++)
          for (u32 i = 0; i < dc.arr[b].count && dc.fetch_ok; i++)
              if (!dc_push_ref(dc.arr[b].first + i, 0)) dc.fetch_ok = 0;
-@@ -2845,6 +3675,388 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
+@@ -2845,6 +3675,401 @@ static void dc_fetch(const rsx_vertex_layout_plan* layout, int allow_remap)
          return;
      }
      dc.n_verts = dc.n_refs;
@@ -9879,6 +8789,20 @@ index f8a97a62..cfc6c967 100644
 +    else eng_fg_take_port();
 +}
 +
++static double eng_monotonic_seconds(void)
++{
++#if defined(_WIN32)
++    LARGE_INTEGER f, c;
++    QueryPerformanceFrequency(&f);
++    QueryPerformanceCounter(&c);
++    return (double)c.QuadPart / (double)f.QuadPart;
++#else
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
++#endif
++}
++
 +/* Every guest draw, before it is recorded. */
 +static void eng_fg_draw(u32 target, u32 zslot, const rsx_dsp_surface* sf, const rsx_dsp_viewport* vp, u64 fp_hash)
 +{
@@ -9904,8 +8828,7 @@ index f8a97a62..cfc6c967 100644
 +    { static double at = -2.0, t0; static int left = 12;
 +      if (at == -2.0) { const char* e = getenv("PS3_FRAMEGEN_LOG_CONSTS"); at = e && *e ? atof(e) : -1.0; }
 +      if (at >= 0.0 && left > 0) {
-+          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-+          const double now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
++          const double now = eng_monotonic_seconds();
 +          if (t0 == 0.0) t0 = now;
 +          static u32 nth; if (now - t0 >= at && !display && s->w > 1728 && zslot != ENG_INVALID && (nth++ % 37u) == 0 && left-- > 0) {
 +              fprintf(stderr, "[fg consts] rt %ux%u z %d fp %016llx view %u %u %u %u scale %g %g %g trans %g %g %g\n",
@@ -10025,7 +8948,7 @@ index f8a97a62..cfc6c967 100644
  }
  
  /* ---- sink ---------------------------------------------------------------- */
-@@ -3437,6 +4649,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -3437,6 +4662,9 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
          return;
      }
      if (s_pd.draws_log) {
@@ -10035,7 +8958,7 @@ index f8a97a62..cfc6c967 100644
          fprintf(s_pd.draws_log, "pass %03u draw %u: pipe %u cmask %08X blend %u %X/%X"
                  " dt %u dw %u at %u |", s_pd.pass, s_pd.draws, pipeline, rs->color_mask,
                  rs->blend_enable, rs->sf_rgb, rs->df_rgb, rs->depth_test, rs->depth_write,
-@@ -3456,6 +4671,33 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
+@@ -3456,6 +4684,33 @@ static void pd_note(const u32* targets, u32 n_targets, u32 zslot,
              fprintf(s_pd.draws_log, " t%u %u:0x%08X f%02X %ux%u", u, t.location, t.offset,
                      t.format & 0xFFu, t.width, t.height);
          }
@@ -10069,7 +8992,7 @@ index f8a97a62..cfc6c967 100644
          fprintf(s_pd.draws_log, "\n");
      }
      if (s_pd.draws++) return;
-@@ -3611,6 +4853,14 @@ static void eng_point_row(float row[RSX_VP_POINT_SIZE_ROW_FLOATS])
+@@ -3611,6 +4866,14 @@ static void eng_point_row(float row[RSX_VP_POINT_SIZE_ROW_FLOATS])
      row[3] = 0.0f;
  }
  
@@ -10084,7 +9007,7 @@ index f8a97a62..cfc6c967 100644
  static void sink_end(void* user, const rsx_dispatch* r)
  {
  #ifdef RSX_DRAW_ENGINE_TEXTURE_DECODE_TEST
-@@ -3697,9 +4947,10 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3697,9 +4960,10 @@ static void sink_end(void* user, const rsx_dispatch* r)
      eng_depth_bounds_prepare(zslot, &rs, targets, n_targets);
      const u32 pipeline = eng_pipeline_get(&layout, &rs,
                                            eng_surface_format(sf.color_format),
@@ -10097,7 +9020,7 @@ index f8a97a62..cfc6c967 100644
      if (fp_hash && eng_debug_fp(fp_hash, pipeline)) return;
  
      /* Textures before any pipeline or target binding: a cache refresh can
-@@ -3726,12 +4977,25 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3726,12 +4990,25 @@ static void sink_end(void* user, const rsx_dispatch* r)
      const u32 vtex_mask = sink_bind_vertex_textures(eng_vtex_mask(), vtextures,
                                                      vsamplers);
  
@@ -10129,7 +9052,7 @@ index f8a97a62..cfc6c967 100644
      }
  
      /* The transform constant block, then the viewport epilogue the vertex
-@@ -3752,7 +5016,12 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3752,7 +5029,12 @@ static void sink_end(void* user, const rsx_dispatch* r)
          xf[5] = -((vp.translate[1] - Hv * 0.5f) / (Hv * 0.5f));
          xf[6] = vp.translate[2];
      }
@@ -10143,7 +9066,7 @@ index f8a97a62..cfc6c967 100644
      memcpy(g.vp_cb + RSX_DSP_NUM_CONSTANTS * 16u, xf, sizeof xf);
      {
          float ps[RSX_VP_POINT_SIZE_ROW_FLOATS];
-@@ -3802,10 +5071,84 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3802,10 +5084,83 @@ static void sink_end(void* user, const rsx_dispatch* r)
      for (u32 i = 0; i < n_targets; i++) handles[i] = g.surfaces[targets[i]].handle;
      g.be->bind_targets(g.be->user, handles, n_targets, depth_handle);
      g.be->bind_pipeline(g.be->user, pipeline);
@@ -10171,8 +9094,7 @@ index f8a97a62..cfc6c967 100644
 +      if (hsec == -2) { const char* e = getenv("PS3RECOMP_ENG_HUDLOG"); hsec = e ? strtol(e, 0, 10) : -1;
 +                        const char* f = getenv("PS3RECOMP_ENG_HUDLOG_AFTER"); hafter = f ? strtoull(f, 0, 16) : 0; }
 +      if (hsec >= 0 && !hdone) {
-+          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-+          const double now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
++          const double now = eng_monotonic_seconds();
 +          if (ht0 == 0.0) ht0 = now;
 +          if (hframe == ~0u && g.guest_draws > 1000 && now - ht0 >= (double)hsec) hframe = g.frames;
 +          if (hframe != ~0u && g.frames > hframe + 2u) hdone = 1;
@@ -10229,7 +9151,7 @@ index f8a97a62..cfc6c967 100644
      g.be->set_viewport(g.be->user, 0.0f, 0.0f, W, H);
  
      {
-@@ -3865,8 +5208,43 @@ static void sink_end(void* user, const rsx_dispatch* r)
+@@ -3865,8 +5220,43 @@ static void sink_end(void* user, const rsx_dispatch* r)
      }
  
      const u32 uploaded = indexed ? dc.n_verts : n_draw;
@@ -10275,7 +9197,7 @@ index f8a97a62..cfc6c967 100644
      /* Counted only when the draw ran the guest's OWN programs, which is what
       * the test hook means: a draw through the built-in pair is a draw, not
       * evidence that the decompile-translate-compile path worked. */
-@@ -4033,11 +5411,17 @@ static void eng_present(u32 buffer_id)
+@@ -4033,11 +5423,17 @@ static void eng_present(u32 buffer_id)
      }
      pd_present(target);
      g.last_present_surface = target;
@@ -10293,7 +9215,7 @@ index f8a97a62..cfc6c967 100644
      g.last_guest_draws = g.guest_draws;
      g.guest_draws = 0;
  }
-@@ -4161,9 +5545,11 @@ void rsx_draw_engine_shutdown(void)
+@@ -4161,9 +5557,11 @@ void rsx_draw_engine_shutdown(void)
          if (g.zdepths[i].dbz_copy) g.be->texture_release(g.be->user, g.zdepths[i].dbz_copy);
          if (g.zdepths[i].handle) g.be->depth_target_release(g.be->user, g.zdepths[i].handle);
      }
@@ -10305,7 +9227,7 @@ index f8a97a62..cfc6c967 100644
      free(dc.refs); free(dc.cuts); free(dc.verts); free(dc.immediate);
      rsx_vertex_remap_destroy(&dc.ref_remap);
      memset(&dc, 0, sizeof dc);
-@@ -4183,6 +5569,12 @@ void rsx_draw_engine_method(u32 method, u32 arg)
+@@ -4183,6 +5581,12 @@ void rsx_draw_engine_method(u32 method, u32 arg)
       * (0xE9xx, 0xEBxx) encode the subchannel bits as part of the address;
       * preserve them with the wider mask. */
      u32 m = (method >= 0xE000u) ? (method & 0xFFFCu) : (method & 0x1FFCu);
@@ -10318,7 +9240,7 @@ index f8a97a62..cfc6c967 100644
      eng_texture_decode_invalidate(m, arg);
      rsx_dispatch_method(&g.rsx, m, arg);
  }
-@@ -4200,6 +5592,16 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
+@@ -4200,6 +5604,16 @@ void rsx_draw_engine_set_display_buffer(u32 buffer_id, u32 location, u32 offset,
      d->valid = width && height;
  }
  
@@ -10731,7 +9653,7 @@ index 5dc2cfdd..2c5efb99 100644
  #include "metal_frame_rate.h"
  #include <stdatomic.h>
  #include <dlfcn.h>
-@@ -111,6 +139,148 @@
+@@ -111,6 +139,148 @@ static int                 s_ready;
  static u32                 s_width  = 1280;
  static u32                 s_height = 720;
  
@@ -10902,7 +9824,7 @@ index 5dc2cfdd..2c5efb99 100644
                                                         mipmapped:NO];
      td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
      s_offscreen = [s_dev newTextureWithDescriptor:td];
-@@ -861,6 +1031,162 @@ - (void)quit:(id)sender
+@@ -861,6 +1031,162 @@ static void window_close_observer_start(NSWindow* window)
  @end
  static RsxQuitTarget* s_quit_target;
  
@@ -11343,7 +10265,7 @@ index 5dc2cfdd..2c5efb99 100644
  #endif
  
  static int create_placeholders(void)
-@@ -2584,6 +3114,14 @@ static void release_surfaces(void)
+@@ -2584,6 +3114,14 @@ static u32 s_eng_obj_count;
  static u32 s_eng_obj_free[ENG_MAX_OBJECTS];
  static u32 s_eng_obj_free_count;
  static u8 s_eng_obj_retired[ENG_MAX_OBJECTS];
@@ -11358,7 +10280,7 @@ index 5dc2cfdd..2c5efb99 100644
  
  typedef struct {
      id<MTLRenderPipelineState> pso;
-@@ -2626,6 +3164,7 @@ static void release_surfaces(void)
+@@ -2626,6 +3164,7 @@ typedef struct {
      MTLPrimitiveType topology;
      u32 vb_off, stride, vertex_count;
      u32 ib_off, index_count;
@@ -11366,7 +10288,7 @@ index 5dc2cfdd..2c5efb99 100644
      u32 vs_cb_off, vs_cb_bytes;
      u32 ps_cb_off, ps_cb_bytes;
      u32 tex[RSX_BE_MAX_TEXTURES];
-@@ -2646,11 +3185,20 @@ static void release_surfaces(void)
+@@ -2646,11 +3185,20 @@ typedef struct {
  } EngRecord;
  
  static EngRecord s_eng_rec[ENG_MAX_RECORDS];
@@ -11387,7 +10309,7 @@ index 5dc2cfdd..2c5efb99 100644
  /* The staging arena is the contents of a shared MTLBuffer, handed to the
   * command buffer that reads it instead of being copied into a new one at
   * every commit. A committed arena goes back to this pool when the GPU has
-@@ -2660,6 +3208,7 @@ static void release_surfaces(void)
+@@ -2660,6 +3208,7 @@ static NSMutableArray<id<MTLBuffer>>* s_eng_stage_pool;
  static pthread_mutex_t s_eng_stage_pool_lock = PTHREAD_MUTEX_INITIALIZER;
  enum { ENG_STAGE_POOL_KEEP = 8 };
  
@@ -11395,7 +10317,7 @@ index 5dc2cfdd..2c5efb99 100644
  /* What the bind_* calls have accumulated for the next draw. */
  static EngRecord s_eng_pending;
  
-@@ -2671,6 +3220,9 @@ static void release_surfaces(void)
+@@ -2671,6 +3220,9 @@ static id<MTLRenderPipelineState> s_eng_depth_pso;
  /* depth_as_color's passes: [0] A8R8G8B8 bytes into RGBA8, [1] DEPTH16 into R16. */
  static id<MTLRenderPipelineState> s_eng_depth_color_pso[2];
  static int                        s_eng_depth_color_failed;
@@ -11405,7 +10327,7 @@ index 5dc2cfdd..2c5efb99 100644
  static id<MTLSamplerState>        s_eng_point_sampler;
  static id<MTLSamplerState>        s_eng_linear_sampler;   /* FXAA's taps */
  /* Rectangle clears (eng_encode_clear_rect): a colour pipeline per target
-@@ -2718,10 +3270,31 @@ static void release_surfaces(void)
+@@ -2718,10 +3270,31 @@ static id<MTLRenderPipelineState> s_eng_smaa_edge_pso, s_eng_smaa_weight_pso, s_
  static MTLPixelFormat             s_eng_smaa_blend_fmt;
  static id<MTLTexture>             s_eng_smaa_area, s_eng_smaa_search;
  static id<MTLTexture>             s_eng_smaa_edges, s_eng_smaa_weights, s_eng_smaa_out;
@@ -11674,7 +10596,7 @@ index 5dc2cfdd..2c5efb99 100644
  static NSString* const kEngHelperMSL = @
  "#include <metal_stdlib>\n"
  "using namespace metal;\n"
-@@ -2929,6 +3719,77 @@ static void eng_post_options(void)
+@@ -2929,6 +3719,77 @@ static NSString* const kEngHelperMSL = @
  "    return src.read(uint2(i.pos.xy));\n"   /* 1:1, top-left region */
  "}\n";
  
@@ -11752,7 +10674,7 @@ index 5dc2cfdd..2c5efb99 100644
  /* depth_as_color's passes. Their own library: they need 64-bit integers, and
   * a device that cannot build it loses only this path, not the helpers above.
   * The value is round(d * (2^bits - 1)) taken exactly, as the engine's
-@@ -2964,6 +3825,46 @@ static void eng_post_options(void)
+@@ -2964,6 +3825,46 @@ static const char* kEngDepthColorMSL =
  "    return float4(float(eng_depth_round(src.read(uint2(i.pos.xy)), 16u)) / 65535.0, 0.0, 0.0, 1.0);\n"
  "}\n";
  
@@ -11808,7 +10730,7 @@ index 5dc2cfdd..2c5efb99 100644
      return slot + 1;
  }
  
-@@ -2983,12 +3886,119 @@ static u32 eng_obj_add(id<MTLTexture> t)
+@@ -2983,12 +3886,119 @@ static id<MTLTexture> eng_obj(u32 handle)
      return (handle && handle <= s_eng_obj_count) ? s_eng_obj[handle - 1] : nil;
  }
  
@@ -11928,7 +10850,7 @@ index 5dc2cfdd..2c5efb99 100644
      for (u32 i = 0; i < s_eng_obj_count; ++i) {
          if (!s_eng_obj_retired[i]) continue;
          s_eng_obj_retired[i] = 0;
-@@ -3041,12 +4051,14 @@ static MTLPixelFormat eng_pixel_format(rsx_be_format f)
+@@ -3041,12 +4051,14 @@ static id<MTLBuffer> eng_stage_buffer_acquire(u32 cap)
  {
      id<MTLBuffer> buf = nil;
      pthread_mutex_lock(&s_eng_stage_pool_lock);
@@ -11949,7 +10871,7 @@ index 5dc2cfdd..2c5efb99 100644
      pthread_mutex_unlock(&s_eng_stage_pool_lock);
      if (!buf) buf = [s_dev newBufferWithLength:cap options:MTLResourceStorageModeShared];
      return buf;
-@@ -3054,11 +4066,15 @@ static MTLPixelFormat eng_pixel_format(rsx_be_format f)
+@@ -3054,11 +4066,15 @@ static id<MTLBuffer> eng_stage_buffer_acquire(u32 cap)
  
  static void eng_stage_buffer_release(id<MTLBuffer> buf)
  {
@@ -12206,7 +11128,7 @@ index 5dc2cfdd..2c5efb99 100644
          return 0;
      if (!eng_record_room()) return 0;
      static const MTLPixelFormat formats[2] = { MTLPixelFormatRGBA8Unorm, MTLPixelFormatR16Unorm };
-@@ -3544,6 +4657,22 @@ static u32 eng_depth_as_color(void* user, u32 depth, u32 w, u32 h, u32 rsx_fmt)
+@@ -3544,6 +4657,22 @@ static id<MTLFunction> eng_function(const char* hlsl, int stage,
      return fn;
  }
  
@@ -12569,7 +11491,7 @@ index 5dc2cfdd..2c5efb99 100644
              [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
              [e endEncoding];
              continue;
-@@ -4522,94 +5858,141 @@ static int eng_smaa_pass(id<MTLCommandBuffer> cb, id<MTLTexture> dst, id<MTLRend
+@@ -4522,94 +5858,141 @@ static id<MTLTexture> eng_smaa(id<MTLCommandBuffer> cb, id<MTLTexture> src)
      return s_eng_smaa_out;
  }
  
@@ -12760,7 +11682,7 @@ index 5dc2cfdd..2c5efb99 100644
  }
  
  /* Put a surface on the drawable. A straight blit would need matching formats
-@@ -4620,31 +6003,79 @@ static Class eng_metalfx_descriptor_class(void)
+@@ -4620,31 +6003,79 @@ static id<MTLTexture> eng_metalfx(id<MTLCommandBuffer> cb, id<MTLTexture> src,
   * at its own size; with PS3_UPSCALE=metalfx a window larger than it then gets
   * it through MetalFX at the size it is shown; with PS3_SHARPEN this pass
   * sharpens it as it samples, and PS3_VIBRANCE / PS3_CONTRAST adjust it before
@@ -13362,7 +12284,7 @@ index 5dc2cfdd..2c5efb99 100644
          if (!snap) return -1;
          eng_encode_and_commit(nil);
          if (!s_eng_checked_completed) { eng_obj_release(user, snap); return -1; }
-@@ -5156,6 +6866,9 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -5156,6 +6866,9 @@ static const rsx_draw_backend s_engine_backend = {
      .color_snapshot       = eng_color_snapshot,
      .depth_as_color       = eng_depth_as_color,
      .pipeline_create      = eng_pipeline_create,
@@ -13372,7 +12294,7 @@ index 5dc2cfdd..2c5efb99 100644
      .pipeline_release     = eng_pipeline_release,
      .bind_targets         = eng_bind_targets,
      .bind_pipeline        = eng_bind_pipeline,
-@@ -5168,12 +6881,16 @@ static int eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32 h,
+@@ -5168,12 +6881,16 @@ static const rsx_draw_backend s_engine_backend = {
      .set_stencil_ref      = eng_set_stencil_ref,
      .set_depth_bias       = eng_set_depth_bias,
      .draw                 = eng_draw,
@@ -15216,7 +14138,7 @@ index af381a95..a29fa9c7 100644
                            rsx_vp_input_analysis* analysis);
  
 diff --git a/libs/video/rsx_vulkan_backend.c b/libs/video/rsx_vulkan_backend.c
-index 6f325854..fad8ea28 100644
+index 6f325854..35456253 100644
 --- a/libs/video/rsx_vulkan_backend.c
 +++ b/libs/video/rsx_vulkan_backend.c
 @@ -53,6 +53,7 @@
@@ -15590,7 +14512,7 @@ index 6f325854..fad8ea28 100644
      /* A buffer the GPU only copies into is one the CPU reads back, and the
       * first coherent type is usually write-combined and uncached (RADV's
       * GTT): there the readback memcpy was 82% of the FIFO thread's time in
-@@ -546,8 +814,13 @@ static int vk_create_host_buffer(vk_buffer* b, VkDeviceSize size, VkBufferUsageF
+@@ -546,14 +814,40 @@ static int vk_create_host_buffer(vk_buffer* b, VkDeviceSize size, VkBufferUsageF
       * invalidate, so a non-coherent one is fine. */
      const VkMemoryPropertyFlags cached = vis | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
      const int readback = usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -15604,7 +14526,35 @@ index 6f325854..fad8ea28 100644
      else if (vk_find_memory_type(req.memoryTypeBits, coh, &type) == 0) b->coherent = 1;
      else if (vk_find_memory_type(req.memoryTypeBits, vis, &type) == 0) b->coherent = 0;
      else { VK_LOG("no host-visible memory for a buffer\n"); return -1; }
-@@ -583,6 +856,7 @@ static int vk_create_device_buffer(vk_buffer* b, VkDeviceSize size, VkBufferUsag
+     VkMemoryAllocateInfo mai = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                  .allocationSize = req.size, .memoryTypeIndex = type };
+-    VK_CHECK(pvkAllocateMemory(s_vk.device, &mai, NULL, &b->mem), "vkAllocateMemory(buffer)");
++    VkResult ar = pvkAllocateMemory(s_vk.device, &mai, NULL, &b->mem);
++    /* Without Resizable BAR the DEVICE_LOCAL | HOST_VISIBLE heap is 256 MB
++     * (about 214 usable), less than the rings and the vertex pool ask for:
++     * what does not fit goes to plain host memory. The first such type can
++     * be the BAR one again, so look for one that is not DEVICE_LOCAL. */
++    if (ar != VK_SUCCESS && gpu_hot && vk_host_device_local_on()) {
++        VkPhysicalDeviceMemoryProperties mp;
++        pvkGetPhysicalDeviceMemoryProperties(s_vk.phys, &mp);
++        for (u32 i = 0; i < mp.memoryTypeCount; i++) {
++            const VkMemoryPropertyFlags f = mp.memoryTypes[i].propertyFlags;
++            if (!(req.memoryTypeBits & (1u << i)) || (f & coh) != coh ||
++                (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) continue;
++            mai.memoryTypeIndex = i;
++            ar = pvkAllocateMemory(s_vk.device, &mai, NULL, &b->mem);
++            if (ar == VK_SUCCESS) {
++                b->coherent = 1;
++                VK_LOG("%u MB buffer in host memory (no room in the BAR heap)\n", (unsigned)(req.size >> 20));
++                break;
++            }
++        }
++    }
++    VK_CHECK(ar, "vkAllocateMemory(buffer)");
+     VK_CHECK(pvkBindBufferMemory(s_vk.device, b->buf, b->mem, 0), "vkBindBufferMemory");
+     VK_CHECK(pvkMapMemory(s_vk.device, b->mem, 0, VK_WHOLE_SIZE, 0, &b->ptr), "vkMapMemory");
+     b->size = size;
+@@ -583,6 +877,7 @@ static int vk_create_device_buffer(vk_buffer* b, VkDeviceSize size, VkBufferUsag
  static void vk_destroy_buffer(vk_buffer* b)
  {
      if (s_eb_pending) vk_eng_flush();
@@ -15612,7 +14562,7 @@ index 6f325854..fad8ea28 100644
      if (b->ptr) pvkUnmapMemory(s_vk.device, b->mem);
      if (b->buf) pvkDestroyBuffer(s_vk.device, b->buf, NULL);
      if (b->mem) pvkFreeMemory(s_vk.device, b->mem, NULL);
-@@ -606,6 +880,77 @@ static void vk_invalidate(vk_buffer* b)
+@@ -606,6 +901,77 @@ static void vk_invalidate(vk_buffer* b)
   * The queue is shared with the present (see present_mu in vk_state), so every
   * operation on it goes through these.
   * -------------------------------------------------------------------------*/
@@ -15690,7 +14640,7 @@ index 6f325854..fad8ea28 100644
  static VkResult vk_queue_submit(const VkSubmitInfo* si, VkFence fence)
  {
      pthread_mutex_lock(&s_vk.queue_mu);
-@@ -655,16 +1000,41 @@ static int vk_begin(void)
+@@ -655,16 +1021,41 @@ static int vk_begin(void)
      return 0;
  }
  
@@ -15733,7 +14683,7 @@ index 6f325854..fad8ea28 100644
  
  /* Order this command buffer's use of an image after everything submitted
   * before it; from UNDEFINED it is also the one-time move to GENERAL. */
-@@ -787,16 +1157,17 @@ static VkSampler vk_unit_sampler(const rsx_texture_state* t)
+@@ -787,16 +1178,17 @@ static VkSampler vk_unit_sampler(const rsx_texture_state* t)
          if (s_vk.samp_cache[i].key == key) return s_vk.samp_cache[i].s;
      if (s_vk.samp_count >= VK_SAMPLER_CACHE) return VK_NULL_HANDLE;
  
@@ -15755,7 +14705,7 @@ index 6f325854..fad8ea28 100644
          .mipmapMode = mip_linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST,
          .addressModeU = vk_gcm_wrap(t->address),
          .addressModeV = vk_gcm_wrap(t->address >> 8),
-@@ -909,8 +1280,14 @@ static int vk_pick_depth_format(void)
+@@ -909,8 +1301,14 @@ static int vk_pick_depth_format(void)
      };
      const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                        VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -15770,7 +14720,7 @@ index 6f325854..fad8ea28 100644
          pvkGetPhysicalDeviceFormatProperties(s_vk.phys, candidates[i], &fp);
          if ((fp.optimalTilingFeatures & need) == need) {
              s_vk.depth_format = candidates[i]; goto chosen;
-@@ -1016,6 +1393,10 @@ static int vk_create_pipeline_objects(void)
+@@ -1016,6 +1414,10 @@ static int vk_create_pipeline_objects(void)
                                  .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                                  .maxLod = 0.0f };
      VK_CHECK(pvkCreateSampler(s_vk.device, &sci, NULL, &s_vk.sampler), "vkCreateSampler");
@@ -15781,7 +14731,7 @@ index 6f325854..fad8ea28 100644
  
      /* A 1x1 magenta dummy keeps the descriptor valid before any bind --
       * the same "not bound" colour the null backend's sampler returns. */
-@@ -1090,7 +1471,7 @@ static VkPipeline vk_get_pipeline(int ztest, int zwrite, u32 cmp)
+@@ -1090,7 +1492,7 @@ static VkPipeline vk_get_pipeline(int ztest, int zwrite, u32 cmp)
          .pDynamicState = &dy, .layout = s_vk.pipe_layout, .renderPass = s_vk.render_pass,
          .subpass = 0 };
      VkPipeline p = VK_NULL_HANDLE;
@@ -15790,7 +14740,7 @@ index 6f325854..fad8ea28 100644
      if (r != VK_SUCCESS) { VK_LOG("vkCreateGraphicsPipelines failed (%d)\n", (int)r); return VK_NULL_HANDLE; }
      s_vk.pipelines[slot] = p;
      return p;
-@@ -1431,7 +1812,7 @@ static VkPipeline vk_guest_pipeline(int vs, int fs, int ztest, int zwrite, u32 c
+@@ -1431,7 +1833,7 @@ static VkPipeline vk_guest_pipeline(int vs, int fs, int ztest, int zwrite, u32 c
          .pDynamicState = &dy, .layout = s_g.pipe_layout, .renderPass = s_vk.render_pass,
          .subpass = 0 };
      VkPipeline p = VK_NULL_HANDLE;
@@ -15799,7 +14749,7 @@ index 6f325854..fad8ea28 100644
      if (r != VK_SUCCESS) {
          VK_LOG("guest pipeline: vkCreateGraphicsPipelines failed (%d)\n", (int)r);
          return VK_NULL_HANDLE;
-@@ -1484,8 +1865,8 @@ static int vk_guest_init(void)
+@@ -1484,8 +1886,8 @@ static int vk_guest_init(void)
  
      const VkShaderStageFlags both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
      VkDescriptorSetLayoutBinding b[4] = {
@@ -15810,7 +14760,7 @@ index 6f325854..fad8ea28 100644
          { RSX_SPIRV_TEXTURE_BINDING, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, RSX_MAX_TEXTURES,
            VK_SHADER_STAGE_FRAGMENT_BIT, NULL },
          { RSX_SPIRV_SAMPLER_BINDING, VK_DESCRIPTOR_TYPE_SAMPLER, RSX_MAX_TEXTURES,
-@@ -1497,7 +1878,7 @@ static int vk_guest_init(void)
+@@ -1497,7 +1899,7 @@ static int vk_guest_init(void)
      VK_CHECK(pvkCreateDescriptorSetLayout(s_vk.device, &lci, NULL, &s_g.set_layout),
               "vkCreateDescriptorSetLayout(guest)");
      VkDescriptorPoolSize ps[3] = {
@@ -15819,7 +14769,7 @@ index 6f325854..fad8ea28 100644
          { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, RSX_MAX_TEXTURES },
          { VK_DESCRIPTOR_TYPE_SAMPLER, RSX_MAX_TEXTURES },
      };
-@@ -1616,7 +1997,7 @@ static int vk_guest_draw(const rsx_state* st, u32 prim, u32 first, u32 count)
+@@ -1616,7 +2018,7 @@ static int vk_guest_draw(const rsx_state* st, u32 prim, u32 first, u32 count)
       * is waited on before the next one is recorded. */
      VkDescriptorBufferInfo bi[2] = {
          { s_g.ubo.buf, 0, VK_VPCONST_BYTES },
@@ -15828,7 +14778,7 @@ index 6f325854..fad8ea28 100644
      };
      VkDescriptorImageInfo ii[RSX_MAX_TEXTURES], si[RSX_MAX_TEXTURES];
      for (u32 u = 0; u < RSX_MAX_TEXTURES; u++) {
-@@ -1629,10 +2010,10 @@ static int vk_guest_draw(const rsx_state* st, u32 prim, u32 first, u32 count)
+@@ -1629,10 +2031,10 @@ static int vk_guest_draw(const rsx_state* st, u32 prim, u32 first, u32 count)
      VkWriteDescriptorSet w[4] = {
          { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = s_g.set,
            .dstBinding = RSX_SPIRV_VPCONST_BINDING, .descriptorCount = 1,
@@ -15841,7 +14791,7 @@ index 6f325854..fad8ea28 100644
          { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = s_g.set,
            .dstBinding = RSX_SPIRV_TEXTURE_BINDING, .descriptorCount = RSX_MAX_TEXTURES,
            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .pImageInfo = ii },
-@@ -1654,8 +2035,9 @@ static int vk_guest_draw(const rsx_state* st, u32 prim, u32 first, u32 count)
+@@ -1654,8 +2056,9 @@ static int vk_guest_draw(const rsx_state* st, u32 prim, u32 first, u32 count)
      VkRect2D sc = { { 0, 0 }, { s_vk.width, s_vk.height } };
      pvkCmdSetViewport(s_vk.cmd, 0, 1, &vpt);
      pvkCmdSetScissor(s_vk.cmd, 0, 1, &sc);
@@ -15852,7 +14802,7 @@ index 6f325854..fad8ea28 100644
      VkDeviceSize off = 0;
      pvkCmdBindVertexBuffers(s_vk.cmd, 0, 1, &s_g.vertices.buf, &off);
      pvkCmdDraw(s_vk.cmd, (u32)s_g.cpu_count, 1, 0, 0);
-@@ -1990,8 +2372,32 @@ static const char* vk_window_error(void) { return SDL_GetError(); }
+@@ -1990,8 +2393,32 @@ static const char* vk_window_error(void) { return SDL_GetError(); }
  static int vk_create_swapchain(void)
  {
      VkSurfaceCapabilitiesKHR caps;
@@ -15887,7 +14837,7 @@ index 6f325854..fad8ea28 100644
      if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
          VK_LOG("swapchain images cannot be blit destinations\n"); return -1;
      }
-@@ -2032,6 +2438,25 @@ static int vk_create_swapchain(void)
+@@ -2032,6 +2459,25 @@ static int vk_create_swapchain(void)
          if (ext.height > caps.maxImageExtent.height) ext.height = caps.maxImageExtent.height;
      }
      if (!ext.width || !ext.height) return 1;   /* minimized: no drawable area, try again once it is shown */
@@ -15913,7 +14863,7 @@ index 6f325854..fad8ea28 100644
  
      u32 count = caps.minImageCount + 1;
      if (caps.maxImageCount && count > caps.maxImageCount) count = caps.maxImageCount;
-@@ -2044,6 +2469,34 @@ static int vk_create_swapchain(void)
+@@ -2044,6 +2490,34 @@ static int vk_create_swapchain(void)
      for (size_t k = 0; k < 4; k++)
          if (caps.supportedCompositeAlpha & alphas[k]) { alpha = alphas[k]; break; }
  
@@ -15948,7 +14898,7 @@ index 6f325854..fad8ea28 100644
      VkSwapchainKHR old = s_vk.swapchain;
      VkSwapchainCreateInfoKHR sci = {
          .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
-@@ -2053,7 +2506,7 @@ static int vk_create_swapchain(void)
+@@ -2053,7 +2527,7 @@ static int vk_create_swapchain(void)
          .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT,
          .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
          .preTransform = caps.currentTransform, .compositeAlpha = alpha,
@@ -15957,7 +14907,7 @@ index 6f325854..fad8ea28 100644
          .clipped = VK_TRUE, .oldSwapchain = old,
      };
      VkSwapchainKHR sc = VK_NULL_HANDLE;
-@@ -2080,6 +2533,7 @@ static int vk_create_swapchain(void)
+@@ -2080,6 +2554,7 @@ static int vk_create_swapchain(void)
      s_vk.sc_extent = ext;
      s_vk.sc_count = n;
      VK_LOG("window swapchain %ux%u, %u images, format %d\n", ext.width, ext.height, n, (int)fmt.format);
@@ -15965,7 +14915,7 @@ index 6f325854..fad8ea28 100644
      return 0;
  }
  
-@@ -2129,9 +2583,93 @@ static vk_rect vk_window_fit(void)
+@@ -2129,9 +2604,93 @@ static vk_rect vk_window_fit(void)
  
  /* Record the blit of the offscreen target into swapchain image `idx`
   * (letterboxed to the frame's aspect ratio), leaving it in PRESENT_SRC. */
@@ -16061,7 +15011,7 @@ index 6f325854..fad8ea28 100644
      VkImageMemoryBarrier b = {
          .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
          .srcAccessMask = 0, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-@@ -2150,12 +2688,12 @@ static void vk_record_window_blit(VkCommandBuffer cb, u32 idx)
+@@ -2150,12 +2709,12 @@ static void vk_record_window_blit(VkCommandBuffer cb, u32 idx)
      }
      VkImageBlit blit = {
          .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
@@ -16076,7 +15026,7 @@ index 6f325854..fad8ea28 100644
                      s_vk.sc_images[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                      1, &blit, VK_FILTER_LINEAR);
      b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-@@ -2166,10 +2704,20 @@ static void vk_record_window_blit(VkCommandBuffer cb, u32 idx)
+@@ -2166,10 +2725,20 @@ static void vk_record_window_blit(VkCommandBuffer cb, u32 idx)
                            0, 0, NULL, 0, NULL, 1, &b);
  }
  
@@ -16098,7 +15048,7 @@ index 6f325854..fad8ea28 100644
      if (vk_window_hidden()) return;
      if (s_vk_resized) {
          vk_swapchain_lost();
-@@ -2177,9 +2725,11 @@ static void vk_present_window(void)
+@@ -2177,9 +2746,11 @@ static void vk_present_window(void)
      }
  
      u32 idx = 0;
@@ -16111,7 +15061,7 @@ index 6f325854..fad8ea28 100644
      if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
          VK_LOG("vkAcquireNextImageKHR failed (VkResult %d)\n", (int)r); return;
      }
-@@ -2207,6 +2757,7 @@ static void vk_present_window(void)
+@@ -2207,6 +2778,7 @@ static void vk_present_window(void)
          VK_LOG("vkQueueSubmit (window) failed\n"); return;
      }
      pvkWaitForFences(s_vk.device, 1, &s_vk.window_fence, VK_TRUE, UINT64_MAX);
@@ -16119,7 +15069,7 @@ index 6f325854..fad8ea28 100644
  
      VkPresentInfoKHR pi = {
          .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-@@ -2214,9 +2765,10 @@ static void vk_present_window(void)
+@@ -2214,9 +2786,10 @@ static void vk_present_window(void)
          .swapchainCount = 1, .pSwapchains = &s_vk.swapchain, .pImageIndices = &idx,
      };
      r = vk_queue_present(&pi);
@@ -16131,7 +15081,7 @@ index 6f325854..fad8ea28 100644
      else if (r != VK_SUCCESS) VK_LOG("vkQueuePresentKHR failed (VkResult %d)\n", (int)r);
  }
  
-@@ -2291,6 +2843,7 @@ static int vk_present_direct_wanted(void)
+@@ -2291,6 +2864,7 @@ static int vk_present_direct_wanted(void)
  static void vk_pt_wait_stages(void);
  static void vk_present_wait_gpu(void)
  {
@@ -16139,7 +15089,7 @@ index 6f325854..fad8ea28 100644
      for (u32 i = 0; i < VK_PRESENT_SLOTS; i++)
          if (__atomic_load_n(&s_vk.present_busy[i], __ATOMIC_ACQUIRE) && s_vk.present_fences[i])
              pvkWaitForFences(s_vk.device, 1, &s_vk.present_fences[i], VK_TRUE, UINT64_MAX);
-@@ -2299,10 +2852,13 @@ static void vk_present_wait_gpu(void)
+@@ -2299,10 +2873,13 @@ static void vk_present_wait_gpu(void)
  
  /* present_mu held: finish a read-back present -- wait for its copy, keep the
   * centre pixel and the dump, then show it in the window. */
@@ -16153,7 +15103,7 @@ index 6f325854..fad8ea28 100644
      __atomic_store_n(&s_vk.present_busy[s_vk.present_slot], 0, __ATOMIC_RELEASE);
      __atomic_store_n(&s_vk.present_inflight, 0, __ATOMIC_RELEASE);
  
-@@ -2316,6 +2872,7 @@ static void vk_present_complete_locked(void)
+@@ -2316,6 +2893,7 @@ static void vk_present_complete_locked(void)
      if (s_vk.fps_on) metal_frame_rate_guest(&s_vk.fps);
      vk_present_window();
      if (s_vk.fps_on) vk_fps_report(0);
@@ -16161,7 +15111,7 @@ index 6f325854..fad8ea28 100644
  }
  
  /* present_mu held: a previous read-back present finished, the next ring
-@@ -2348,7 +2905,7 @@ static void vk_present_direct_end(VkCommandBuffer cb)
+@@ -2348,7 +2926,7 @@ static void vk_present_direct_end(VkCommandBuffer cb)
  {
      const u32 slot = s_vk.present_slot;
      u32 idx = 0;
@@ -16170,7 +15120,7 @@ index 6f325854..fad8ea28 100644
      if (window && s_vk_resized) {
          vk_swapchain_lost();
          window = s_vk.windowed && s_vk.swapchain && !s_vk_resized;
-@@ -2364,7 +2921,7 @@ static void vk_present_direct_end(VkCommandBuffer cb)
+@@ -2364,7 +2942,7 @@ static void vk_present_direct_end(VkCommandBuffer cb)
          VkResult r = acquire ? pvkAcquireNextImageKHR(s_vk.device, s_vk.swapchain, UINT64_MAX,
                                                        acquire, VK_NULL_HANDLE, &idx)
                               : VK_ERROR_INITIALIZATION_FAILED;
@@ -16179,7 +15129,7 @@ index 6f325854..fad8ea28 100644
          else if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
              VK_LOG("vkAcquireNextImageKHR failed (VkResult %d)\n", (int)r); window = 0;
          }
-@@ -2399,7 +2956,7 @@ static void vk_present_direct_end(VkCommandBuffer cb)
+@@ -2399,7 +2977,7 @@ static void vk_present_direct_end(VkCommandBuffer cb)
              .swapchainCount = 1, .pSwapchains = &s_vk.swapchain, .pImageIndices = &idx,
          };
          VkResult r = vk_queue_present(&pi);
@@ -16188,7 +15138,7 @@ index 6f325854..fad8ea28 100644
          else if (r != VK_SUCCESS) VK_LOG("vkQueuePresentKHR failed (VkResult %d)\n", (int)r);
      }
  }
-@@ -2468,7 +3025,8 @@ static void vk_cb_present(void* ud, u32 buffer_id)
+@@ -2468,7 +3046,8 @@ static void vk_cb_present(void* ud, u32 buffer_id)
   * Pipelines, draws and textures are the next stages; until then
   * pipeline_create reports 0, which the engine caches as "cannot build".
   * -------------------------------------------------------------------------*/
@@ -16198,7 +15148,7 @@ index 6f325854..fad8ea28 100644
  
  enum { VK_ENG_FREE = 0, VK_ENG_COLOR, VK_ENG_DEPTH, VK_ENG_TEXTURE, VK_ENG_VIEW };
  
-@@ -2476,19 +3034,61 @@ typedef struct vk_eng_obj {
+@@ -2476,19 +3055,61 @@ typedef struct vk_eng_obj {
      u8       kind;
      VkFormat fmt;
      u32      bpp;                    /* bytes per texel, 0 for depth     */
@@ -16261,7 +15211,7 @@ index 6f325854..fad8ea28 100644
  static void vk_eng2_shutdown(void* user);
  
  static struct {
-@@ -2634,6 +3234,10 @@ static int vk_eng_upload(VkImage img, u32 layer, u32 mip, u32 w, u32 h, u32 bpp,
+@@ -2634,6 +3255,10 @@ static int vk_eng_upload(VkImage img, u32 layer, u32 mip, u32 w, u32 h, u32 bpp,
      return vk_eng_upload_rows(img, layer, mip, w, h, (size_t)w * bpp, h, src, row_bytes);
  }
  
@@ -16272,7 +15222,7 @@ index 6f325854..fad8ea28 100644
  /* NV4097 TEXTURE_CONTROL1 crossbar as a Vulkan component mapping: the shared
   * rsx_texture_component_remap() gives, in A,R,G,B order, which uploaded
   * channel (0..3 = R,G,B,A) or constant each output takes -- the table the
-@@ -2687,12 +3291,33 @@ static void vk_eng_release(void* user, u32 handle)
+@@ -2687,12 +3312,33 @@ static void vk_eng_release(void* user, u32 handle)
  {
      (void)user;
      if (!handle || handle >= VK_ENG_MAX_OBJ || s_eobj[handle].kind == VK_ENG_FREE) return;
@@ -16311,7 +15261,7 @@ index 6f325854..fad8ea28 100644
      if (s_eobj[handle].kind == VK_ENG_DEPTH && s_eobj[handle].surface) {
          const u32 snap = s_eobj[handle].surface;
          s_eobj[handle].surface = 0;
-@@ -2705,9 +3330,11 @@ static void vk_eng_release(void* user, u32 handle)
+@@ -2705,9 +3351,11 @@ static void vk_eng_release(void* user, u32 handle)
          memset(&s_eobj[handle], 0, sizeof s_eobj[handle]);
          return;
      }
@@ -16326,7 +15276,7 @@ index 6f325854..fad8ea28 100644
      memset(&s_eobj[handle], 0, sizeof s_eobj[handle]);
  }
  
-@@ -2772,6 +3399,9 @@ static u32 vk_eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32
+@@ -2772,6 +3420,9 @@ static u32 vk_eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32
      (void)user;
      u32 bpp;
      const VkFormat vf = vk_eng_format(fmt, &bpp);
@@ -16336,7 +15286,7 @@ index 6f325854..fad8ea28 100644
      /* Only formats the E2 passes are built for (vk_eng_rt_index). */
      if (vk_eng_rt_index(vf) < 0 || !w || !h || w > vk_max_dim() || h > vk_max_dim()) {
          VK_LOG("engine: colour target format %d %ux%u not supported yet\n", (int)fmt, w, h);
-@@ -2787,40 +3417,74 @@ static u32 vk_eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32
+@@ -2787,40 +3438,74 @@ static u32 vk_eng_color_target_create(void* user, rsx_be_format fmt, u32 w, u32
          vk_destroy_image(&o->im); return 0;
      }
      o->kind = VK_ENG_COLOR; o->fmt = vf; o->bpp = bpp; o->w = w; o->h = h;
@@ -16420,7 +15370,7 @@ index 6f325854..fad8ea28 100644
      return hd;
  }
  
-@@ -2834,6 +3498,60 @@ static void vk_eng_bind_targets(void* user, const u32* surfaces, u32 count, u32
+@@ -2834,6 +3519,60 @@ static void vk_eng_bind_targets(void* user, const u32* surfaces, u32 count, u32
      s_eng_bound.depth = depth;
  }
  
@@ -16481,7 +15431,7 @@ index 6f325854..fad8ea28 100644
  static void vk_eng_clear_color(void* user, u32 surface, const float rgba[4])
  {
      (void)user;
-@@ -2844,6 +3562,12 @@ static void vk_eng_clear_color(void* user, u32 surface, const float rgba[4])
+@@ -2844,6 +3583,12 @@ static void vk_eng_clear_color(void* user, u32 surface, const float rgba[4])
                         (u32)(rgba[2] * 255.0f + 0.5f);
      vk_eng_obj* o = vk_eng_get(surface, VK_ENG_COLOR);
      if (!o) return;
@@ -16494,7 +15444,7 @@ index 6f325854..fad8ea28 100644
      const int batched = vk_eb_active();
      if (batched ? (!s_eb_pending && vk_begin()) : vk_begin()) return;
      VkClearColorValue v;
-@@ -2864,6 +3588,13 @@ static void vk_eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
+@@ -2864,6 +3609,13 @@ static void vk_eng_clear_depth_stencil(void* user, u32 depth, u32 flags,
      if (flags & RSX_BE_CLEAR_DEPTH) aspect |= VK_IMAGE_ASPECT_DEPTH_BIT;
      if (flags & RSX_BE_CLEAR_STENCIL) aspect |= s_vk.depth_aspect & VK_IMAGE_ASPECT_STENCIL_BIT;
      if (!o || !aspect) return;
@@ -16508,7 +15458,7 @@ index 6f325854..fad8ea28 100644
      const int batched = vk_eb_active();
      if (batched ? (!s_eb_pending && vk_begin()) : vk_begin()) return;
      VkClearDepthStencilValue d = { depth_value, stencil };
-@@ -2948,17 +3679,19 @@ static int vk_pt_stage(void* user, uint32_t slot, uint32_t surface)
+@@ -2948,17 +3700,19 @@ static int vk_pt_stage(void* user, uint32_t slot, uint32_t surface)
      (void)user;
      vk_eng_obj* o = vk_eng_get(surface, VK_ENG_COLOR);
      if (!o || slot >= RSX_PRESENT_THREAD_MAX_DEPTH) return 0;
@@ -16533,7 +15483,7 @@ index 6f325854..fad8ea28 100644
          s_vpt.img_fresh[slot] = 1;
      }
      const u32 c = s_vpt.stage_next;
-@@ -2984,23 +3717,37 @@ static int vk_pt_stage(void* user, uint32_t slot, uint32_t surface)
+@@ -2984,23 +3738,37 @@ static int vk_pt_stage(void* user, uint32_t slot, uint32_t surface)
          .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
          .srcOffsets = { { 0, 0, 0 }, { (int32_t)o->w, (int32_t)o->h, 1 } },
          .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
@@ -16579,7 +15529,7 @@ index 6f325854..fad8ea28 100644
                                  s_vk.readback.buf, 1, &region);
          VkBufferMemoryBarrier host = {
              .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
-@@ -3050,7 +3797,7 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
+@@ -3050,7 +3818,7 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
          s_vpt.show_busy[k] = 0;
      }
      u32 idx = 0;
@@ -16588,7 +15538,7 @@ index 6f325854..fad8ea28 100644
      if (window && s_vk_resized) {
          vk_swapchain_lost();
          window = s_vk.windowed && s_vk.swapchain && !s_vk_resized;
-@@ -3064,7 +3811,7 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
+@@ -3064,7 +3832,7 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
                  continue;
              break;
          }
@@ -16597,7 +15547,7 @@ index 6f325854..fad8ea28 100644
          else if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {
              if (r != VK_TIMEOUT && r != VK_NOT_READY)
                  VK_LOG("present thread: vkAcquireNextImageKHR failed (VkResult %d)\n", (int)r);
-@@ -3074,6 +3821,11 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
+@@ -3074,6 +3842,11 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
      }
      const uint64_t t1 = rsx_present_thread_now();
      timing->acquire_ns = t1 - t0;
@@ -16609,7 +15559,7 @@ index 6f325854..fad8ea28 100644
      VkCommandBuffer cb = s_vpt.show_cmds[k];
      VkCommandBufferBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                      .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
-@@ -3081,19 +3833,10 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
+@@ -3081,19 +3854,10 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
          VK_LOG("present thread: show recording failed\n");
          return 0;   /* an acquired image stays unpresented; a later acquire recycles it */
      }
@@ -16633,7 +15583,7 @@ index 6f325854..fad8ea28 100644
      VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
      VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                          .waitSemaphoreCount = window ? 1u : 0u, .pWaitSemaphores = &s_vpt.show_acquire[k],
-@@ -3115,7 +3858,7 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
+@@ -3115,7 +3879,7 @@ static int vk_pt_show(void* user, uint32_t slot, rsx_present_show_timing* timing
              .swapchainCount = 1, .pSwapchains = &s_vk.swapchain, .pImageIndices = &idx,
          };
          const VkResult r = vk_queue_present(&pi);
@@ -16642,7 +15592,7 @@ index 6f325854..fad8ea28 100644
          else if (r != VK_SUCCESS) VK_LOG("present thread: vkQueuePresentKHR failed (VkResult %d)\n", (int)r);
      }
      timing->blit_ns = rsx_present_thread_now() - t1;
-@@ -3183,12 +3926,19 @@ static void vk_pt_start(void)
+@@ -3183,12 +3947,19 @@ static void vk_pt_start(void)
      }
  }
  
@@ -16662,7 +15612,7 @@ index 6f325854..fad8ea28 100644
      if (s_vpt.pt) {   /* present thread: stage the surface and return (above) */
          if (s_eb_pending) vk_eng_flush();
          (void)rsx_present_thread_submit(s_vpt.pt, surface);
-@@ -3214,6 +3964,14 @@ static void vk_eng_present(void* user, u32 surface)
+@@ -3214,6 +3985,14 @@ static void vk_eng_present(void* user, u32 surface)
                              s_vk.color.img, VK_IMAGE_LAYOUT_GENERAL, 1, &blit,
                              (o->w == s_vk.width && o->h == s_vk.height) ? VK_FILTER_NEAREST
                                                                          : VK_FILTER_LINEAR);
@@ -16677,7 +15627,7 @@ index 6f325854..fad8ea28 100644
          }
          vk_present_record_end(cb);
      }
-@@ -3228,21 +3986,98 @@ static void vk_eng_color_target_write(void* user, u32 surface, u32 x, u32 y,
+@@ -3228,21 +4007,98 @@ static void vk_eng_color_target_write(void* user, u32 surface, u32 x, u32 y,
                                        u32 w, u32 h, const void* rows, u32 row_bytes)
  {
      (void)user;
@@ -16780,7 +15730,7 @@ index 6f325854..fad8ea28 100644
      if (!vk_begin()) {
          vk_barrier_image(o->im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
          VkBufferImageCopy region = {
-@@ -3262,8 +4097,10 @@ static void vk_eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
+@@ -3262,8 +4118,10 @@ static void vk_eng_readback(void* user, u32 surface, u32 x, u32 y, u32 w, u32 h,
              vk_invalidate(st);
              for (u32 row = 0; row < h; row++)
                  memcpy((u8*)out + (size_t)row * out_pitch, (const u8*)st->ptr + (size_t)row * tight, tight);
@@ -16791,7 +15741,7 @@ index 6f325854..fad8ea28 100644
  }
  
  /* ---- E3: textures ---------------------------------------------------------
-@@ -3279,9 +4116,20 @@ static u32 vk_eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -3279,9 +4137,20 @@ static u32 vk_eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
      (void)user;
      u32 bpp;
      const VkFormat vf = vk_eng_format(fmt, &bpp);
@@ -16815,7 +15765,7 @@ index 6f325854..fad8ea28 100644
          return 0;
      const int cube = (faces == 6);
      if ((faces != 1 && !cube) || (cube && w != h)) return 0;   /* cube faces are square */
-@@ -3291,8 +4139,8 @@ static u32 vk_eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -3291,8 +4160,8 @@ static u32 vk_eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
      vk_eng_obj* o = &s_eobj[hd];
      VkImageCreateInfo ici = {
          .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -16826,7 +15776,7 @@ index 6f325854..fad8ea28 100644
          .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
          .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
          .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
-@@ -3306,14 +4154,21 @@ static u32 vk_eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
+@@ -3306,14 +4175,21 @@ static u32 vk_eng_texture_create(void* user, rsx_be_format fmt, u32 w, u32 h,
                                   .allocationSize = req.size, .memoryTypeIndex = type };
      if (pvkAllocateMemory(s_vk.device, &mai, NULL, &o->im.mem) != VK_SUCCESS ||
          pvkBindImageMemory(s_vk.device, o->im.img, o->im.mem, 0) != VK_SUCCESS ||
@@ -16854,7 +15804,7 @@ index 6f325854..fad8ea28 100644
      return hd;
  fail:
      vk_destroy_image(&o->im);
-@@ -3321,12 +4176,79 @@ fail:
+@@ -3321,12 +4197,79 @@ fail:
      return 0;
  }
  
@@ -16934,7 +15884,7 @@ index 6f325854..fad8ea28 100644
      /* A BC row is a row of 4x4 blocks; the engine's `rows` already counts them. */
      const size_t tight = o->block ? (size_t)((w + 3u) / 4u) * o->block : (size_t)w * o->bpp;
      vk_eng_upload_rows(o->im.img, face, mip, w, h, tight, rows, src, row_bytes);
-@@ -3337,9 +4259,10 @@ static void vk_eng_texture_upload(void* user, u32 texture, u32 face, u32 mip, u3
+@@ -3337,9 +4280,10 @@ static void vk_eng_texture_upload(void* user, u32 texture, u32 face, u32 mip, u3
  static u32 vk_eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_format)
  {
      (void)user;
@@ -16946,7 +15896,7 @@ index 6f325854..fad8ea28 100644
          if (s_eobj[i].kind == VK_ENG_VIEW && s_eobj[i].surface == surface &&
              s_eobj[i].remap == remap && s_eobj[i].rsx_fmt == rsx_format)
              return i;
-@@ -3349,8 +4272,10 @@ static u32 vk_eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_forma
+@@ -3349,8 +4293,10 @@ static u32 vk_eng_surface_view(void* user, u32 surface, u32 remap, u32 rsx_forma
      if (vk_eng_make_view(t->im.img, t->fmt, 1, vk_remap(remap, rsx_format), 0, &o->im.view)) {
          memset(o, 0, sizeof *o); return 0;
      }
@@ -16958,7 +15908,7 @@ index 6f325854..fad8ea28 100644
      return hd;
  }
  /* ---- colour feedback snapshots ---------------------------------------------
-@@ -3396,6 +4321,7 @@ static void vk_eng_snapshot_pool_drain(void)
+@@ -3396,6 +4342,7 @@ static void vk_eng_snapshot_pool_drain(void)
  static u32 vk_eng_color_snapshot(void* user, u32 surface)
  {
      (void)user;
@@ -16966,7 +15916,7 @@ index 6f325854..fad8ea28 100644
      const vk_eng_obj* t = vk_eng_get(surface, VK_ENG_COLOR);
      if (!t || t->snapshot) return 0;
      const u32 hd = vk_eng_alloc();
-@@ -3417,8 +4343,16 @@ static u32 vk_eng_color_snapshot(void* user, u32 surface)
+@@ -3417,8 +4364,16 @@ static u32 vk_eng_color_snapshot(void* user, u32 surface)
          return 0;
      }
      o->kind = VK_ENG_COLOR; o->snapshot = 1;
@@ -16985,7 +15935,7 @@ index 6f325854..fad8ea28 100644
      vk_barrier_image(o->im.img, VK_IMAGE_ASPECT_COLOR_BIT,
                       reused ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED);
      vk_barrier_image(t->im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
-@@ -3431,7 +4365,65 @@ static u32 vk_eng_color_snapshot(void* user, u32 surface)
+@@ -3431,7 +4386,65 @@ static u32 vk_eng_color_snapshot(void* user, u32 surface)
                      o->im.img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
      /* The copy, made visible to whatever samples it next. */
      vk_barrier_image(o->im.img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL);
@@ -17052,7 +16002,7 @@ index 6f325854..fad8ea28 100644
      return hd;
  }
  
-@@ -3447,6 +4439,7 @@ static u32 vk_eng_color_snapshot(void* user, u32 surface)
+@@ -3447,6 +4460,7 @@ static u32 vk_eng_color_snapshot(void* user, u32 surface)
   * invalidates and asks again; it goes when the depth target goes. */
  static u32 vk_eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
  {
@@ -17060,7 +16010,7 @@ index 6f325854..fad8ea28 100644
      vk_eng_obj* z = vk_eng_get(depth, VK_ENG_DEPTH);
      if (!z) return 0;
      if (s_vk.depth_format != VK_FORMAT_D32_SFLOAT &&
-@@ -3456,6 +4449,9 @@ static u32 vk_eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -3456,6 +4470,9 @@ static u32 vk_eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
                                    (int)s_vk.depth_format); warned_fmt = 1; }
          return 0;
      }
@@ -17070,7 +16020,7 @@ index 6f325854..fad8ea28 100644
      if (w > z->w) w = z->w;
      if (h > z->h) h = z->h;
      if (!w || !h) return 0;
-@@ -3476,9 +4472,12 @@ static u32 vk_eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
+@@ -3476,9 +4493,12 @@ static u32 vk_eng_depth_snapshot(void* user, u32 depth, u32 w, u32 h)
          t->kind = VK_ENG_TEXTURE; t->fmt = VK_FORMAT_R32_SFLOAT; t->bpp = 4; t->w = w; t->h = h;
          z = vk_eng_get(depth, VK_ENG_DEPTH);          /* same slot; reload for clarity */
          z->surface = snap;
@@ -17085,7 +16035,7 @@ index 6f325854..fad8ea28 100644
      }
  
      /* The bounce buffer stays (device-local when the device has it, grown as
-@@ -3529,11 +4528,36 @@ static int vk_eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32
+@@ -3529,11 +4549,36 @@ static int vk_eng_depth_readback(void* user, u32 depth, u32 x, u32 y, u32 w, u32
                                   float* out, u32 out_pitch)
  {
      (void)user;
@@ -17123,7 +16073,7 @@ index 6f325854..fad8ea28 100644
      vk_buffer* const st = vk_stage_get(&s_rb_stage, (VkDeviceSize)w * h * 4u, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
      if (!st) return -1;
      int rc = vk_begin();
-@@ -3592,18 +4616,97 @@ typedef struct vk_eng_pipe {
+@@ -3592,18 +4637,97 @@ typedef struct vk_eng_pipe {
      VkFormat            rt_fmt;          /* picks the render pass it is built against */
      u32                 cube_mask;       /* TextureCube units: the split set layout */
      VkPipeline          variant[VK_ENG_TOPOLOGIES];
@@ -17152,8 +16102,7 @@ index 6f325854..fad8ea28 100644
 + * from then on that pair is never created (its draws drop, logged once).
 + * Unset: no file is touched. */
 +#define VK_PIPE_SKIP_MAX 256
- static struct {
--    VkRenderPass rp[VK_ENG_RT_FORMATS][RSX_BE_MAX_COLOR_TARGETS + 1]; /* by format, colour count */
++static struct {
 +    int  init;
 +    char dir[512];
 +    char pending[600];
@@ -17205,7 +16154,8 @@ index 6f325854..fad8ea28 100644
 +    return 0;
 +}
 +
-+static struct {
+ static struct {
+-    VkRenderPass rp[VK_ENG_RT_FORMATS][RSX_BE_MAX_COLOR_TARGETS + 1]; /* by format, colour count */
 +    VkRenderPass rp[VK_ENG_RT_FORMATS][RSX_BE_MAX_COLOR_TARGETS + 1][128]; /* [fmt][n][clear_mask | 64=scratch_depth_discard] */
      struct { u32 key[RSX_BE_MAX_COLOR_TARGETS + 1]; VkFramebuffer fb; } fb[VK_ENG_FB_CACHE];
      u32          fb_count;
@@ -17222,7 +16172,7 @@ index 6f325854..fad8ea28 100644
      u8*          ucpu;                /* the constants, in the shared UBO's layout */
      u32          tex[RSX_BE_MAX_TEXTURES];
      rsx_be_sampler_desc samp[RSX_BE_MAX_TEXTURES];
-@@ -3626,53 +4729,239 @@ static struct {
+@@ -3626,53 +4750,239 @@ static struct {
      VkPipelineLayout      split_pipe_layout;
      u32                   dummy_cube;
      u32                   dummy_2d;
@@ -17257,7 +16207,24 @@ index 6f325854..fad8ea28 100644
 +/* Every cached framebuffer out of the cache, destroyed when the batch that may
 + * use it is done (deferred destruction). No flush, no wait. */
 +static void vk_eng_retire_framebuffers(void)
-+{
+ {
+-    const int fi = vk_eng_rt_index(cf);
+-    if (fi < 0 || n < 1 || n > RSX_BE_MAX_COLOR_TARGETS) return VK_NULL_HANDLE;
+-    if (s_e2.rp[fi][n]) return s_e2.rp[fi][n];
+-    VkAttachmentDescription att[RSX_BE_MAX_COLOR_TARGETS + 1];
+-    VkAttachmentReference   cref[RSX_BE_MAX_COLOR_TARGETS];
+-    for (u32 i = 0; i <= n; i++) {
+-        att[i] = (VkAttachmentDescription){
+-            .format = (i < n) ? cf : s_vk.depth_format,
+-            .samples = VK_SAMPLE_COUNT_1_BIT,
+-            .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+-            /* Stencil lives across draws like depth does (a title writes it in
+-             * one pass and tests it in the next); ignored for colour and for
+-             * depth formats without stencil. */
+-            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+-            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE,
+-            .initialLayout = VK_IMAGE_LAYOUT_GENERAL, .finalLayout = VK_IMAGE_LAYOUT_GENERAL };
+-        if (i < n) cref[i] = (VkAttachmentReference){ i, VK_IMAGE_LAYOUT_GENERAL };
 +    for (u32 i = 0; i < s_e2.fb_count; i++)
 +        if (s_e2.fb[i].fb) {
 +            if (vk_dq_idle()) pvkDestroyFramebuffer(s_vk.device, s_e2.fb[i].fb, NULL);
@@ -17280,7 +16247,9 @@ index 6f325854..fad8ea28 100644
 +            else vk_dq_push(s_e2.fb[i].fb, NULL);
 +        }
 +        s_e2.fb[i] = s_e2.fb[--s_e2.fb_count];
-+    }
+     }
+-    VkAttachmentReference dref = { n, VK_IMAGE_LAYOUT_GENERAL };
+-    VkSubpassDescription sub = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
 +}
 +
 +/* The render pass for `n` colour attachments of format `cf` plus depth.
@@ -17365,20 +16334,19 @@ index 6f325854..fad8ea28 100644
 +    return on;
 +}
 +static VkRenderPass vk_eng_render_pass_ex(VkFormat cf, u32 n, u32 clear_mask)
- {
-     const int fi = vk_eng_rt_index(cf);
++{
++    const int fi = vk_eng_rt_index(cf);
 +    clear_mask &= 127u;
-     if (fi < 0 || n < 1 || n > RSX_BE_MAX_COLOR_TARGETS) return VK_NULL_HANDLE;
--    if (s_e2.rp[fi][n]) return s_e2.rp[fi][n];
++    if (fi < 0 || n < 1 || n > RSX_BE_MAX_COLOR_TARGETS) return VK_NULL_HANDLE;
 +    if (s_e2.rp[fi][n][clear_mask]) return s_e2.rp[fi][n][clear_mask];
 +    const int opt = vk_opt_layout_on();
 +    const int sysmem = vk_force_sysmem_mode() > 0;
 +    const int discard_depth = (clear_mask & 64u) != 0;
 +    const VkImageLayout cl = opt ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
 +    const VkImageLayout dl = opt ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-     VkAttachmentDescription att[RSX_BE_MAX_COLOR_TARGETS + 1];
-     VkAttachmentReference   cref[RSX_BE_MAX_COLOR_TARGETS];
-     for (u32 i = 0; i <= n; i++) {
++    VkAttachmentDescription att[RSX_BE_MAX_COLOR_TARGETS + 1];
++    VkAttachmentReference   cref[RSX_BE_MAX_COLOR_TARGETS];
++    for (u32 i = 0; i <= n; i++) {
 +        const int is_depth = (i == n);
 +        const VkAttachmentLoadOp lop = is_depth
 +            ? ((discard_depth || (clear_mask & 16u)) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD)
@@ -17390,20 +16358,12 @@ index 6f325854..fad8ea28 100644
 +            : ((is_depth && (clear_mask & 32u)) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD);
 +        const VkAttachmentStoreOp ssop = (is_depth && discard_depth)
 +            ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
-         att[i] = (VkAttachmentDescription){
-             .format = (i < n) ? cf : s_vk.depth_format,
-             .samples = VK_SAMPLE_COUNT_1_BIT,
--            .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
++        att[i] = (VkAttachmentDescription){
++            .format = (i < n) ? cf : s_vk.depth_format,
++            .samples = VK_SAMPLE_COUNT_1_BIT,
 +            .loadOp = lop, .storeOp = sop,
-             /* Stencil lives across draws like depth does (a title writes it in
-              * one pass and tests it in the next); ignored for colour and for
--             * depth formats without stencil. */
--            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
--            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE,
--            .initialLayout = VK_IMAGE_LAYOUT_GENERAL, .finalLayout = VK_IMAGE_LAYOUT_GENERAL };
--        if (i < n) cref[i] = (VkAttachmentReference){ i, VK_IMAGE_LAYOUT_GENERAL };
--    }
--    VkAttachmentReference dref = { n, VK_IMAGE_LAYOUT_GENERAL };
++            /* Stencil lives across draws like depth does (a title writes it in
++             * one pass and tests it in the next); ignored for colour and for
 +             * depth formats without stencil. Scratch depth is transient:
 +             * cleared in GMEM and discarded on store (no RAM round-trip). */
 +            .stencilLoadOp = slop,
@@ -17413,7 +16373,7 @@ index 6f325854..fad8ea28 100644
 +        if (i < n) cref[i] = (VkAttachmentReference){ i, cl };
 +    }
 +    VkAttachmentReference dref = { n, dl };
-     VkSubpassDescription sub = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
++    VkSubpassDescription sub = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
                                   .colorAttachmentCount = n, .pColorAttachments = cref,
                                   .pDepthStencilAttachment = &dref };
 +    const VkPipelineStageFlags stg = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
@@ -17480,7 +16440,7 @@ index 6f325854..fad8ea28 100644
  }
  
  /* Tables carried from the Metal backend, itself copied from the D3D12 live
-@@ -3691,9 +4980,7 @@ static VkBlendFactor vk_gcm_blend_factor(u32 f)
+@@ -3691,9 +5001,7 @@ static VkBlendFactor vk_gcm_blend_factor(u32 f)
      case 0x0306: return VK_BLEND_FACTOR_DST_COLOR;
      case 0x0307: return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
      case 0x0308: return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
@@ -17491,7 +16451,7 @@ index 6f325854..fad8ea28 100644
      case 0x8001: return VK_BLEND_FACTOR_CONSTANT_COLOR;
      case 0x8002: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
      case 0x8003: return VK_BLEND_FACTOR_CONSTANT_ALPHA;
-@@ -3763,8 +5050,8 @@ static VkPipelineLayout vk_eng_split_layout(void)
+@@ -3763,8 +5071,8 @@ static VkPipelineLayout vk_eng_split_layout(void)
      if (s_e2.split_pipe_layout) return s_e2.split_pipe_layout;
      const VkShaderStageFlags both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
      VkDescriptorSetLayoutBinding b[3 + RSX_MAX_TEXTURES];
@@ -17502,7 +16462,7 @@ index 6f325854..fad8ea28 100644
      b[2] = (VkDescriptorSetLayoutBinding){ RSX_SPIRV_SAMPLER_BINDING, VK_DESCRIPTOR_TYPE_SAMPLER,
                                             RSX_MAX_TEXTURES, VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
      for (u32 u = 0; u < RSX_MAX_TEXTURES; u++)
-@@ -3774,7 +5061,7 @@ static VkPipelineLayout vk_eng_split_layout(void)
+@@ -3774,7 +5082,7 @@ static VkPipelineLayout vk_eng_split_layout(void)
      VkDescriptorSetLayoutCreateInfo lci = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                              .bindingCount = 3 + RSX_MAX_TEXTURES, .pBindings = b };
      VkDescriptorPoolSize ps[3] = {
@@ -17511,7 +16471,7 @@ index 6f325854..fad8ea28 100644
          { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, RSX_MAX_TEXTURES },
          { VK_DESCRIPTOR_TYPE_SAMPLER, RSX_MAX_TEXTURES },
      };
-@@ -3808,6 +5095,41 @@ static u32 vk_eng_cube_units(const char* ps_hlsl)
+@@ -3808,6 +5116,41 @@ static u32 vk_eng_cube_units(const char* ps_hlsl)
      return mask;
  }
  
@@ -17553,7 +16513,7 @@ index 6f325854..fad8ea28 100644
  static u32 vk_eng_pipeline_create(void* user, const char* vs_hlsl, const char* ps_hlsl,
                                    const rsx_be_render_state* rs, const rsx_vertex_layout_plan* layout,
                                    u32 vertex_stride, rsx_be_format rt_fmt, u32 rt_count)
-@@ -3834,9 +5156,11 @@ static u32 vk_eng_pipeline_create(void* user, const char* vs_hlsl, const char* p
+@@ -3834,9 +5177,11 @@ static u32 vk_eng_pipeline_create(void* user, const char* vs_hlsl, const char* p
      }
      vk_eng_pipe* P = &s_epipe[slot];
      memset(P, 0, sizeof *P);
@@ -17567,7 +16527,7 @@ index 6f325854..fad8ea28 100644
      }
      P->rs = *rs;
      P->nslots = layout->count;
-@@ -3844,6 +5168,9 @@ static u32 vk_eng_pipeline_create(void* user, const char* vs_hlsl, const char* p
+@@ -3844,6 +5189,9 @@ static u32 vk_eng_pipeline_create(void* user, const char* vs_hlsl, const char* p
      P->rt_count = rt_count;
      P->rt_fmt = cf;
      P->cube_mask = vk_eng_cube_units(ps_hlsl);
@@ -17577,7 +16537,7 @@ index 6f325854..fad8ea28 100644
      P->used = 1;
      return slot + 1u;
  }
-@@ -3852,6 +5179,7 @@ static void vk_eng_pipeline_release(void* user, u32 pipeline)
+@@ -3852,6 +5200,7 @@ static void vk_eng_pipeline_release(void* user, u32 pipeline)
  {
      (void)user;
      if (s_eb_pending) vk_eng_flush();
@@ -17585,7 +16545,7 @@ index 6f325854..fad8ea28 100644
      if (!pipeline || pipeline > VK_ENG_MAX_PIPE || !s_epipe[pipeline - 1].used) return;
      vk_eng_pipe* P = &s_epipe[pipeline - 1];
      for (u32 t = 0; t < VK_ENG_TOPOLOGIES; t++)
-@@ -3869,6 +5197,7 @@ static VkPipeline vk_eng_variant(vk_eng_pipe* P, u32 topo_idx)
+@@ -3869,6 +5218,7 @@ static VkPipeline vk_eng_variant(vk_eng_pipe* P, u32 topo_idx)
          VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
          VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP };
      if (P->variant[topo_idx]) return P->variant[topo_idx];
@@ -17593,7 +16553,7 @@ index 6f325854..fad8ea28 100644
      VkRenderPass rp = vk_eng_render_pass(P->rt_fmt, P->rt_count);
      if (!rp || P->nslots > VK_GUEST_ATTRS) return VK_NULL_HANDLE;
      const VkPipelineLayout layout = P->cube_mask ? vk_eng_split_layout() : s_g.pipe_layout;
-@@ -4002,23 +5331,53 @@ static VkPipeline vk_eng_variant(vk_eng_pipe* P, u32 topo_idx)
+@@ -4002,23 +5352,53 @@ static VkPipeline vk_eng_variant(vk_eng_pipe* P, u32 topo_idx)
          .pViewportState = &vps, .pRasterizationState = &ras, .pMultisampleState = &ms,
          .pDepthStencilState = &ds, .pColorBlendState = &cb, .pDynamicState = &dy,
          .layout = layout, .renderPass = rp, .subpass = 0 };
@@ -17651,7 +16611,7 @@ index 6f325854..fad8ea28 100644
      vk_destroy_image(&s_e2.scratch_depth);
      vk_destroy_buffer(&s_e2.indices);
      if (s_e2.split_pipe_layout) pvkDestroyPipelineLayout(s_vk.device, s_e2.split_pipe_layout, NULL);
-@@ -4028,6 +5387,7 @@ static void vk_eng2_shutdown(void* user)
+@@ -4028,6 +5408,7 @@ static void vk_eng2_shutdown(void* user)
      memset(&s_e2, 0, sizeof s_e2);
      for (u32 i = 0; i < s_esamp_count; i++) pvkDestroySampler(s_vk.device, s_esamp[i].s, NULL);
      s_esamp_count = 0;
@@ -17659,7 +16619,7 @@ index 6f325854..fad8ea28 100644
  }
  
  /* Constants are kept in ordinary memory laid out like the shared UBO (vertex
-@@ -4044,7 +5404,7 @@ static u8* vk_eng_ucpu(void)
+@@ -4044,7 +5425,7 @@ static u8* vk_eng_ucpu(void)
  static void vk_eng_bind_vs_constants(void* user, const void* data, u32 bytes)
  {
      (void)user;
@@ -17668,7 +16628,7 @@ index 6f325854..fad8ea28 100644
      /* The engine's block ends in the Metal translator's vp_pointsize row (one
       * float4), which this backend's shaders do not declare
       * (RSX_POINT_SIZE_BUILTIN is not defined for them): never read, so it is
-@@ -4058,17 +5418,85 @@ static void vk_eng_bind_vs_constants(void* user, const void* data, u32 bytes)
+@@ -4058,17 +5439,85 @@ static void vk_eng_bind_vs_constants(void* user, const void* data, u32 bytes)
      }
      const u32 cap = (u32)s_g.ps_off;
      if (bytes > cap) { bytes = cap; if (!(s_e2.warned & 2u)) { VK_LOG("engine: VS constants truncated\n"); s_e2.warned |= 2u; } }
@@ -17755,7 +16715,7 @@ index 6f325854..fad8ea28 100644
  }
  static void vk_eng_bind_textures(void* user, const u32* textures,
                                   const rsx_be_sampler_desc* samplers, u32 mask)
-@@ -4090,12 +5518,16 @@ static void vk_eng_bind_vertex_textures(void* user, const u32* textures,
+@@ -4090,12 +5539,16 @@ static void vk_eng_bind_vertex_textures(void* user, const u32* textures,
  static void vk_eng_set_viewport(void* user, float x, float y, float w, float h)
  {
      (void)user;
@@ -17774,7 +16734,7 @@ index 6f325854..fad8ea28 100644
  }
  static void vk_eng_set_stencil_ref(void* user, u32 ref) { (void)user; s_e2.stencil_ref = ref; }
  static void vk_eng_set_blend_color(void* user, const float rgba[4])
-@@ -4138,8 +5570,20 @@ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, V
+@@ -4138,8 +5591,20 @@ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, V
      for (u32 i = 0; i < n; i++) key[i] = rt[i];
      key[RSX_BE_MAX_COLOR_TARGETS] = dkey;
      for (u32 i = 0; i < s_e2.fb_count; i++)
@@ -17797,7 +16757,7 @@ index 6f325854..fad8ea28 100644
      VkImageView views[RSX_BE_MAX_COLOR_TARGETS + 1];
      for (u32 i = 0; i < n; i++) views[i] = s_eobj[rt[i]].im.view;
      views[n] = dview;
-@@ -4155,25 +5599,187 @@ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, V
+@@ -4155,25 +5620,187 @@ static VkFramebuffer vk_eng_framebuffer(VkRenderPass rp, const u32* rt, u32 n, V
  
  /* Depth when the draw names no zeta: one scratch image, grown as needed and
   * cleared to the far plane when (re)created. Key 0xFFFFFFFF in the cache. */
@@ -17989,7 +16949,7 @@ index 6f325854..fad8ea28 100644
  static int vk_eng_ensure_indices(VkDeviceSize bytes)
  {
      if (s_e2.indices.buf && s_e2.indices.size >= bytes) return 0;
-@@ -4186,6 +5792,33 @@ static int vk_eng_ensure_indices(VkDeviceSize bytes)
+@@ -4186,6 +5813,33 @@ static int vk_eng_ensure_indices(VkDeviceSize bytes)
  
  /* rsx_be_sampler_desc is the registers decoded the D3D12 way; the wrap codes
   * stay the guest's 1..8, which vk_gcm_wrap already translates. */
@@ -18023,7 +16983,7 @@ index 6f325854..fad8ea28 100644
  static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
  {
      u32 lo, hi;
-@@ -4193,11 +5826,30 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
+@@ -4193,11 +5847,30 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
      const u64 key = (u64)d->min_linear | ((u64)d->mag_linear << 1) | ((u64)d->mip_linear << 2)
                    | ((u64)d->mip_present << 3) | ((u64)(d->wrap_s & 0xF) << 4)
                    | ((u64)(d->wrap_t & 0xF) << 8) | ((u64)(d->wrap_r & 0xF) << 12)
@@ -18057,7 +17017,7 @@ index 6f325854..fad8ea28 100644
      VkSamplerCreateInfo sci = {
          .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
          .magFilter = d->mag_linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
-@@ -4207,10 +5859,30 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
+@@ -4207,10 +5880,30 @@ static VkSampler vk_eng_sampler(const rsx_be_sampler_desc* d)
          .addressModeW = vk_gcm_wrap(d->wrap_r),
          .minLod = min_lod, .maxLod = max_lod,
          .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK };
@@ -18089,7 +17049,7 @@ index 6f325854..fad8ea28 100644
      return smp;
  }
  
-@@ -4279,17 +5951,289 @@ static VkImageView vk_eng_dummy_2d_view(void)
+@@ -4279,17 +5972,289 @@ static VkImageView vk_eng_dummy_2d_view(void)
  #define VK_EB_UB_BYTES   (32u << 20)
  #define VK_EB_SB_BYTES   (64u << 20)   /* texture upload staging */
  #define VK_EB_MAX_SETS   1024u
@@ -18380,7 +17340,7 @@ index 6f325854..fad8ea28 100644
  static int vk_eb_on(void)
  {
      if (s_eb.on >= 0) return s_eb.on;
-@@ -4303,35 +6247,180 @@ static int vk_eb_on(void)
+@@ -4303,35 +6268,180 @@ static int vk_eb_on(void)
      pvkGetPhysicalDeviceProperties(s_vk.phys, &p);
      s_eb.ub_align = p.limits.minUniformBufferOffsetAlignment ? p.limits.minUniformBufferOffsetAlignment : 256;
      VkDescriptorPoolSize ps[3] = {
@@ -18563,7 +17523,7 @@ index 6f325854..fad8ea28 100644
      memset(&s_eb, 0, sizeof s_eb);
      s_eb.on = -1;
  }
-@@ -4370,15 +6459,60 @@ static int vk_eb_upload(VkImage img, VkBufferImageCopy* region, const void* src,
+@@ -4370,15 +6480,60 @@ static int vk_eb_upload(VkImage img, VkBufferImageCopy* region, const void* src,
      return 0;
  }
  
@@ -18627,7 +17587,7 @@ index 6f325854..fad8ea28 100644
  }
  
  static VkDeviceSize vk_eb_take(VkDeviceSize* head, VkDeviceSize cap, VkDeviceSize bytes, VkDeviceSize align)
-@@ -4389,50 +6523,36 @@ static VkDeviceSize vk_eb_take(VkDeviceSize* head, VkDeviceSize cap, VkDeviceSiz
+@@ -4389,50 +6544,36 @@ static VkDeviceSize vk_eb_take(VkDeviceSize* head, VkDeviceSize cap, VkDeviceSiz
      return at;
  }
  
@@ -18694,7 +17654,7 @@ index 6f325854..fad8ea28 100644
      w[n++] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set,
            .dstBinding = RSX_SPIRV_SAMPLER_BINDING, .descriptorCount = RSX_MAX_TEXTURES,
            .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER, .pImageInfo = si };
-@@ -4450,11 +6570,242 @@ static VkDescriptorSet vk_eng_write_descriptors_to(const vk_eng_pipe* P, VkDescr
+@@ -4450,11 +6591,242 @@ static VkDescriptorSet vk_eng_write_descriptors_to(const vk_eng_pipe* P, VkDescr
      return set;
  }
  
@@ -18938,7 +17898,7 @@ index 6f325854..fad8ea28 100644
      if (topology < RSX_TOPOLOGY_POINTS || topology > RSX_TOPOLOGY_TRIANGLE_STRIP) return;
      vk_eng_pipe* P = &s_epipe[s_e2.pipeline - 1];
      if (!P->used || stride != P->stride) return;
-@@ -4475,20 +6826,52 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4475,20 +6847,52 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
      }
      const u32 w = rt0->w, h = rt0->h;
      vk_eng_obj* zo = vk_eng_get(s_eng_bound.depth, VK_ENG_DEPTH);
@@ -18994,7 +17954,7 @@ index 6f325854..fad8ea28 100644
      const u32 vsb = s_e2.vs_bytes ? s_e2.vs_bytes : 16u, psb = s_e2.ps_bytes ? s_e2.ps_bytes : 16u;
      int batched = vk_eb_on() && vbytes <= VK_EB_VB_BYTES && ibytes <= VK_EB_IB_BYTES;
      /* The unbound-unit dummies are made on first use, which submits and may
-@@ -4496,29 +6879,50 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4496,29 +6900,50 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
      if (P->cube_mask && !vk_eng_dummy_cube_view()) return;
      if (!vk_eng_dummy_2d_view()) return;
      if (batched) {
@@ -19061,7 +18021,7 @@ index 6f325854..fad8ea28 100644
              }
              if (tries || !s_eb_pending) { batched = 0; break; }
              vk_eng_flush();
-@@ -4526,74 +6930,782 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
+@@ -4526,74 +6951,782 @@ static void vk_eng_draw(void* user, rsx_topology topology, const void* vertices,
          if (batched && !set) batched = 0;
      }
      if (batched) {
@@ -19390,8 +18350,8 @@ index 6f325854..fad8ea28 100644
 +    memcpy(s_e2.vp, s->vp, sizeof s->vp);
 +    memcpy(s_e2.sc, s->sc, sizeof s->sc);
 +    s_e2.have_vp = s->have_vp; s_e2.have_sc = s->have_sc;
-+}
-+
+ }
+ 
 +static u32 vk_eng_depth_as_color(void* user, u32 depth, u32 w, u32 h, u32 rsx_fmt)
 +{
 +    vk_clr_resolve(depth);
@@ -19753,8 +18713,8 @@ index 6f325854..fad8ea28 100644
 +    if (s_post.pipe_final && !(s_post.fin = vk_pp_target(user, w, h, NULL, 0))) return -1;
 +    s_post.w = w; s_post.h = h;
 +    return 0;
- }
- 
++}
++
 +/* One full-screen pass into `out` at its own size. */
 +static void vk_pp_pass(void* user, u32 pipe, u32 out, const u32 tex[RSX_BE_MAX_TEXTURES], const float pc[16])
 +{
@@ -19880,7 +18840,7 @@ index 6f325854..fad8ea28 100644
  static const rsx_draw_backend s_vk_engine_backend = {
      .user                 = NULL,
      .init                 = vk_eng_init,
-@@ -4608,12 +7720,14 @@ static const rsx_draw_backend s_vk_engine_backend = {
+@@ -4608,12 +7741,14 @@ static const rsx_draw_backend s_vk_engine_backend = {
      .depth_target_create  = vk_eng_depth_target_create,
      .depth_target_release = vk_eng_depth_target_release,
      .depth_snapshot       = vk_eng_depth_snapshot,
@@ -19895,7 +18855,7 @@ index 6f325854..fad8ea28 100644
      .bind_ps_constants    = vk_eng_bind_ps_constants,
      .bind_textures        = vk_eng_bind_textures,
      .bind_vertex_textures = vk_eng_bind_vertex_textures,
-@@ -4624,14 +7738,23 @@ static const rsx_draw_backend s_vk_engine_backend = {
+@@ -4624,14 +7759,23 @@ static const rsx_draw_backend s_vk_engine_backend = {
      .set_depth_bias       = vk_eng_set_depth_bias,
      .set_blend_color      = vk_eng_set_blend_color,
      .draw                 = vk_eng_draw,
@@ -19921,7 +18881,7 @@ index 6f325854..fad8ea28 100644
      .texture_upload_ordered = 1,
  };
  
-@@ -4650,6 +7773,72 @@ static rsx_backend s_vulkan_backend = {
+@@ -4650,6 +7794,72 @@ static rsx_backend s_vulkan_backend = {
  /* ---------------------------------------------------------------------------
   * Public entry points
   * -------------------------------------------------------------------------*/
@@ -19994,7 +18954,7 @@ index 6f325854..fad8ea28 100644
  static int vk_init_all(u32 width, u32 height, const char* title)
  {
      pthread_mutex_init(&s_vk.queue_mu, NULL);
-@@ -4729,6 +7918,13 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -4729,6 +7939,13 @@ static int vk_init_all(u32 width, u32 height, const char* title)
       * have their own); without it every target takes target A's. */
      want.independentBlend = have.independentBlend;
      s_vk.indep_blend_ok = have.independentBlend ? 1 : 0;
@@ -20008,7 +18968,7 @@ index 6f325854..fad8ea28 100644
      VkDeviceCreateInfo dci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                 .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
                                 .enabledExtensionCount = s_vk.windowed ? 1u : 0u,
-@@ -4773,6 +7969,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
+@@ -4773,6 +7990,7 @@ static int vk_init_all(u32 width, u32 height, const char* title)
                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, s_vk.depth_aspect)) return -1;
      if (vk_create_host_buffer(&s_vk.readback, (VkDeviceSize)s_vk.width * s_vk.height * 4u,
                                VK_BUFFER_USAGE_TRANSFER_DST_BIT)) return -1;
@@ -20016,7 +18976,7 @@ index 6f325854..fad8ea28 100644
      if (vk_create_render_pass()) return -1;
      if (vk_create_pipeline_objects()) return -1;
      if (vk_guest_init()) {
-@@ -4868,6 +8065,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4868,6 +8086,7 @@ void rsx_vulkan_backend_shutdown(void)
      if (s_vk.windowed || s_vk.window) vk_window_drop(NULL);
      if (s_vk.device) {
          vk_device_idle();
@@ -20024,7 +18984,7 @@ index 6f325854..fad8ea28 100644
          vk_guest_shutdown();
          for (int i = 0; i < VK_PIPELINE_SLOTS; i++)
              if (s_vk.pipelines[i]) pvkDestroyPipeline(s_vk.device, s_vk.pipelines[i], NULL);
-@@ -4875,6 +8073,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4875,6 +8094,7 @@ void rsx_vulkan_backend_shutdown(void)
          if (s_vk.desc_pool)   pvkDestroyDescriptorPool(s_vk.device, s_vk.desc_pool, NULL);
          if (s_vk.set_layout)  pvkDestroyDescriptorSetLayout(s_vk.device, s_vk.set_layout, NULL);
          if (s_vk.sampler)     pvkDestroySampler(s_vk.device, s_vk.sampler, NULL);
@@ -20032,7 +18992,7 @@ index 6f325854..fad8ea28 100644
          for (u32 i = 0; i < s_vk.samp_count; i++)
              pvkDestroySampler(s_vk.device, s_vk.samp_cache[i].s, NULL);
          if (s_vk.vs)          pvkDestroyShaderModule(s_vk.device, s_vk.vs, NULL);
-@@ -4885,6 +8084,7 @@ void rsx_vulkan_backend_shutdown(void)
+@@ -4885,6 +8105,7 @@ void rsx_vulkan_backend_shutdown(void)
          vk_destroy_image(&s_vk.dummy);
          vk_destroy_image(&s_vk.depth);
          vk_destroy_image(&s_vk.color);
@@ -20040,7 +19000,7 @@ index 6f325854..fad8ea28 100644
          vk_destroy_buffer(&s_vk.vertices);
          vk_destroy_buffer(&s_vk.readback);
          if (s_vk.fence) pvkDestroyFence(s_vk.device, s_vk.fence, NULL);
-@@ -4995,4 +8195,35 @@ int rsx_vulkan_backend_depth_bounds(void)
+@@ -4995,4 +8216,35 @@ int rsx_vulkan_backend_depth_bounds(void)
      return s_vk.eng_active && s_vk.depth_bounds_ok;
  }
  
@@ -23358,10 +22318,62 @@ index 76fc1973..d7d4254b 100644
        else fprintf(stderr, "[fs] open '%s' -> fd %d\n", gpath, fd); }
      if (ps3_env_once("PS3_FSLOG_BT") && strstr(gpath, ".usm")) {
 diff --git a/runtime/ppu/ppu_loader.cpp b/runtime/ppu/ppu_loader.cpp
-index 341b7105..bf280668 100644
+index 341b7105..7f4bc1ac 100644
 --- a/runtime/ppu/ppu_loader.cpp
 +++ b/runtime/ppu/ppu_loader.cpp
-@@ -1838,6 +1838,19 @@ static struct VmInlineInit {
+@@ -1173,6 +1173,23 @@ struct PpuResvOpenRelease {
+ }
+ extern "C" int ppu_stwcx32(uint64_t ea, uint32_t expected, uint32_t val)
+ {
++    /* PPU_STWCX_DBG=<hex ea>: trace each store-conditional attempt on one word
++     * (reservation state, expected/actual/val, outcome). A lwarx/stwcx livelock
++     * shows as the same ea spinning forever while PPU_CASWATCH logs nothing. */
++    { static int64_t s_wd = -2;
++      if (s_wd == -2) { const char* e = getenv("PPU_STWCX_DBG");
++                        s_wd = e ? (int64_t)(strtoul(e, 0, 16) & ~3u) : -1; }
++      if (s_wd >= 0 && ((uint32_t)ea & ~3u) == (uint32_t)s_wd) {
++          ppu_context* c = g_active_ctx;
++          uint32_t actual = vm_base ? __builtin_bswap32(*(volatile uint32_t*)(vm_base + (uint32_t)ea)) : 0;
++          static int n;
++          if (PS3_LOG_FIRST(n, 16))
++              fprintf(stderr, "[stwcxd] ea=0x%08X tid=%u ctx=%p resv=0x%X exp=0x%08X actual=0x%08X "
++                              "val=0x%08X coh=%d\n",
++                      (uint32_t)ea, c ? (unsigned)c->thread_id : 0u, (void*)c,
++                      c ? (uint32_t)c->reserve_addr : 0u, expected, actual, val,
++                      spu_coh_is_reserved((uint32_t)ea));
++      } }
+     /* Consumes the caller's open reservation count on every return, after
+      * the conditional store and its breaks (see ppu_resv_open_note). */
+     PpuResvOpenRelease release_open_count(g_active_ctx);
+@@ -1185,7 +1202,13 @@ extern "C" int ppu_stwcx32(uint64_t ea, uint32_t expected, uint32_t val)
+     if (resv_diag() && self) resv_check_reg(self);
+     volatile LONG* L = resv_slot(ea);
+     resv_lock(L);
+-    if (self && self->reserve_addr != (uint32_t)ea) { resv_unlock(L); return 0; }   /* reservation lost */
++    if (self && self->reserve_addr != (uint32_t)ea) {
++        { static int64_t s_wd=-2; if (s_wd==-2){const char* e=getenv("PPU_STWCX_DBG"); s_wd=e?(int64_t)(strtoul(e,0,16)&~3u):-1;}
++          if (s_wd>=0 && ((uint32_t)ea & ~3u)==(uint32_t)s_wd) { static int n;
++            if (PS3_LOG_FIRST(n, 16))
++                fprintf(stderr, "[stwcxd] FAIL lost-resv ea=0x%08X tid=%u resv=0x%X\n",
++                        (uint32_t)ea, (unsigned)self->thread_id, (uint32_t)self->reserve_addr); } }
++        resv_unlock(L); return 0; }   /* reservation lost */
+     /* On a line an SPU has reserved, take the lock-line lock around the CAS and
+      * notify: the same serialization the coherent stores use, so a PPU commit
+      * cannot land inside an SPU PUTLLC's compare/commit window (nor the
+@@ -1210,6 +1233,12 @@ extern "C" int ppu_stwcx32(uint64_t ea, uint32_t expected, uint32_t val)
+     }
+     int ok = __atomic_compare_exchange_n((uint32_t*)(vm_base + ea), &exp_raw, new_raw,
+                                          0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) ? 1 : 0;
++    { static int64_t s_wd=-2; if (s_wd==-2){const char* e=getenv("PPU_STWCX_DBG"); s_wd=e?(int64_t)(strtoul(e,0,16)&~3u):-1;}
++      if (s_wd>=0 && ((uint32_t)ea & ~3u)==(uint32_t)s_wd) { static int n;
++        if (PS3_LOG_FIRST(n, 16))
++            fprintf(stderr, "[stwcxd] %s ea=0x%08X tid=%u exp=0x%08X val=0x%08X coh=%d\n",
++                    ok ? "OK" : "FAIL cas-mismatch", (uint32_t)ea,
++                    self ? (unsigned)self->thread_id : 0u, expected, val, coh); } }
+     if (coh) {
+         if (ok) spu_coh_notify_write((uint32_t)ea);
+         spu_lockline_unlock();
+@@ -1838,6 +1867,19 @@ static struct VmInlineInit {
      }
  } s_vm_inline_init;
  
@@ -23381,7 +22393,7 @@ index 341b7105..bf280668 100644
  uint8_t  vm_read8 (uint64_t a) { if (vm_oob((uint32_t)a,1)) return 0; vm_hotmap((uint32_t)a,1);
      if ((uint32_t)a < 0x10000u) ppu_null_read_report((uint32_t)a, 1, __builtin_return_address(0));
  #ifdef VM_SAMPLE_READS
-@@ -1866,7 +1879,8 @@ uint8_t  vm_read8 (uint64_t a) { if (vm_oob((uint32_t)a,1)) return 0; vm_hotmap(
+@@ -1866,7 +1908,8 @@ uint8_t  vm_read8 (uint64_t a) { if (vm_oob((uint32_t)a,1)) return 0; vm_hotmap(
       * Every width shares one window so a byte-at-a-time strcmp is caught as
       * readily as a word load. */
      ppu_rwatch_hit((uint32_t)a, 1, __builtin_return_address(0));
@@ -23391,7 +22403,7 @@ index 341b7105..bf280668 100644
        if ((uint32_t)a==last) { if (++n==200000) {
            fprintf(stderr, "[HOTREAD8] spinning on 0x%08X val=0x%02X tid=%lu guest-fn=0x%08X\n",
                    (uint32_t)a, vm_base[(uint32_t)a], GetCurrentThreadId(),
-@@ -1875,7 +1889,8 @@ uint8_t  vm_read8 (uint64_t a) { if (vm_oob((uint32_t)a,1)) return 0; vm_hotmap(
+@@ -1875,7 +1918,8 @@ uint8_t  vm_read8 (uint64_t a) { if (vm_oob((uint32_t)a,1)) return 0; vm_hotmap(
        else { last=(uint32_t)a; n=0; } }
      return vm_base[(uint32_t)a]; }
  uint16_t vm_read16(uint64_t a) { if (vm_oob((uint32_t)a,2)) return 0; ppu_rwatch_hit((uint32_t)a, 2, __builtin_return_address(0)); vm_hotmap((uint32_t)a,2); uint16_t v; memcpy(&v, vm_base + (uint32_t)a, 2);
@@ -23401,7 +22413,7 @@ index 341b7105..bf280668 100644
        if ((uint32_t)a==last) { if (++n==200000) { fprintf(stderr, "[HOTREAD16] spinning on 0x%08X\n", (uint32_t)a); n=0; } } else { last=(uint32_t)a; n=0; } }
      return __builtin_bswap16(v); }
  uint32_t vm_read32(uint64_t a) { if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch_hit((uint32_t)a, 4, __builtin_return_address(0));
-@@ -1905,7 +1920,9 @@ uint32_t vm_read32(uint64_t a) { if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch
+@@ -1905,7 +1949,9 @@ uint32_t vm_read32(uint64_t a) { if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch
          if(_rp<0){ const char* e=getenv("GCM_REFPOLL"); _rp=(e&&*e=='0')?0:1; }
          if(_rp){ extern void cellGcm_ref_on_poll(void); cellGcm_ref_on_poll(); } }
      uint32_t v; memcpy(&v, vm_base + (uint32_t)a, 4);
@@ -23412,7 +22424,7 @@ index 341b7105..bf280668 100644
  #ifdef _WIN32
      /* PT report: the hunted truncated value is being READ BACK from a slot we saw
       * get truncated and never restored -> this read (about to free it) is the bug's
-@@ -1957,7 +1974,8 @@ uint32_t vm_read32(uint64_t a) { if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch
+@@ -1957,7 +2003,8 @@ uint32_t vm_read32(uint64_t a) { if (vm_oob((uint32_t)a,4)) return 0; ppu_rwatch
            for(uint32_t i=0;i<NB;i++) cnt[i]=0; } } }
      /* Hot-poll detector: a thread spinning on the same address (e.g. a GCM FIFO
       * get-pointer / label waiting on RSX) reads it thousands of times in a row. */
@@ -23422,7 +22434,7 @@ index 341b7105..bf280668 100644
        if ((uint32_t)a==last) { if (++n==200000) { if (((uint32_t)a & ~0xFFFu) == (VM_HLE_INJECT_BASE + 0x2000u)) {
                /* A spin on the GCM control block is a fence/FIFO wait. Print the
                 * WHOLE block: put vs get says whether the RSX side is behind or
-@@ -1996,7 +2014,8 @@ uint64_t vm_read64(uint64_t a) { if (vm_oob((uint32_t)a,8)) return 0; vm_hotmap(
+@@ -1996,7 +2043,8 @@ uint64_t vm_read64(uint64_t a) { if (vm_oob((uint32_t)a,8)) return 0; vm_hotmap(
  #ifdef VM_SAMPLE_READS
      { static uint64_t c=0; if ((++c % 2000000ull)==0) fprintf(stderr, "[sample] read64 0x%08X\n", (uint32_t)a); }
  #endif
@@ -23432,7 +22444,7 @@ index 341b7105..bf280668 100644
        if ((uint32_t)a==last) { if (++n==200000) { fprintf(stderr, "[HOTREAD64] spinning on 0x%08X (=0x%016llX) guest-fn=0x%08X\n", (uint32_t)a, (unsigned long long)__builtin_bswap64(v), ppu_prof_resolve_host(__builtin_return_address(0))); n=0;
  #ifdef _WIN32
          { static int64_t wa=-2; if(wa==-2){const char*e=getenv("PPU_SPINBT"); wa=e?(int64_t)strtoul(e,0,0):-1;}
-@@ -2264,6 +2283,14 @@ extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*) = nullptr;
+@@ -2264,6 +2312,14 @@ extern "C" PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*) = nullptr;
  /* Per-thread active guest context, for the crash handler to report the guest PC
   * (ctx->pc, updated by lifted code at block boundaries) of a host AV. */
  extern "C" PPU_THREAD_LOCAL ppu_context* g_active_ctx = nullptr;
@@ -23447,7 +22459,7 @@ index 341b7105..bf280668 100644
  
  /* Caller LR of the guest function currently in an HLE call (for HLE-side
   * diagnostics: pin which lifted function invoked us). 0 if none. */
-@@ -3464,8 +3491,38 @@ extern "C" void lv2_syscall(ppu_context* ctx)
+@@ -3464,8 +3520,38 @@ extern "C" void lv2_syscall(ppu_context* ctx)
      case 352: {   /* sys_memory_get_user_memory_size(sys_memory_info_t* info)
                     * info = { u32 total_user_memory; u32 available_user_memory } */
          uint32_t info = (uint32_t)ctx->gpr[3];
@@ -23488,7 +22500,7 @@ index 341b7105..bf280668 100644
          ctx->gpr[3] = 0;
          return;
      }
-@@ -3485,6 +3542,17 @@ extern "C" void lv2_syscall(ppu_context* ctx)
+@@ -3485,6 +3571,17 @@ extern "C" void lv2_syscall(ppu_context* ctx)
          uint32_t start  = (uint32_t)ctx->gpr[3];
          uint32_t mem_id = (uint32_t)ctx->gpr[4];
          uint32_t outp   = (uint32_t)ctx->gpr[6];
@@ -23506,7 +22518,7 @@ index 341b7105..bf280668 100644
          uint32_t size = ps3_mmapper_block_size(mem_id);
          if (!size) size = 0x100000u;
          uint32_t va = 0;
-@@ -3712,6 +3780,15 @@ extern "C" void lv2_syscall(ppu_context* ctx)
+@@ -3712,6 +3809,15 @@ extern "C" void lv2_syscall(ppu_context* ctx)
      }
  }
  
@@ -23522,7 +22534,7 @@ index 341b7105..bf280668 100644
  /* ---------------------------------------------------------------------------
   * Minimal big-endian ELF64 loader: copies PT_LOAD segments into vm_base at
   * their vaddrs and zero-fills BSS (memsz > filesz). Returns e_entry (an OPD
-@@ -3820,10 +3897,23 @@ extern "C" uint32_t ppu_load_elf(const char* path)
+@@ -3820,10 +3926,23 @@ extern "C" uint32_t ppu_load_elf(const char* path)
          if (p_memsz > p_filesz)
              memset(vm_base + (uint32_t)p_vaddr + (uint32_t)p_filesz, 0, (size_t)(p_memsz - p_filesz));
          g_ppu_image_ranges.push_back({p_vaddr, p_vaddr + (p_memsz > p_filesz ? p_memsz : p_filesz)});
@@ -25874,6 +24886,48 @@ index 51fd2f82..23704135 100644
 +    ps3_host_worker_qos();
      ppu_thread_info* info = (ppu_thread_info*)param;
      ps3_thread_name("ppu %s", info->name);
+ 
+diff --git a/runtime/syscalls/sys_timer.c b/runtime/syscalls/sys_timer.c
+index e34f133a..8c6c9646 100644
+--- a/runtime/syscalls/sys_timer.c
++++ b/runtime/syscalls/sys_timer.c
+@@ -242,7 +242,7 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+            * on", which is worse than printing nothing. */
+           fprintf(stderr, "[wait-obj] lr=0x%08X sleep=%lluus", (uint32_t)ctx->lr,
+                   (unsigned long long)usec);
+-          static const int regs[] = { 28, 29, 30, 31, 3 };
++          static const int regs[] = { 12, 27, 28, 29, 30, 31, 3 };
+           for (unsigned ri = 0; ri < sizeof regs / sizeof regs[0]; ri++) {
+             const int r = regs[ri];
+             const uint32_t o = (uint32_t)ctx->gpr[r];
+@@ -260,6 +260,28 @@ int64_t sys_timer_usleep(ppu_context* ctx)
+               fprintf(stderr, "]");
+             }
+           }
++          /* Follow one level through the object registers the lifted wait
++           * loops use (r30 holds pointer-to-control, r12/r27 hold objects). */
++          { static const int chase[] = { 30, 12, 27 };
++            for (unsigned ci = 0; ci < sizeof chase / sizeof chase[0]; ci++) {
++              const int r = chase[ci];
++              const uint32_t o = (uint32_t)ctx->gpr[r];
++              if (!vm_base || o < 0x10000u) continue;
++              const uint8_t* q = vm_base + o;
++              uint32_t p = ((uint32_t)q[0] << 24) | ((uint32_t)q[1] << 16) |
++                           ((uint32_t)q[2] << 8)  | (uint32_t)q[3];
++              if (p >= 0x10000u) {
++                const uint8_t* q2 = vm_base + p;
++                fprintf(stderr, "  *r%d=0x%08X[", r, p);
++                for (int w = 0; w < 4; w++) {
++                  const uint8_t* qq = q2 + (unsigned)w * 4u;
++                  uint32_t v = ((uint32_t)qq[0] << 24) | ((uint32_t)qq[1] << 16) |
++                               ((uint32_t)qq[2] << 8)  | (uint32_t)qq[3];
++                  fprintf(stderr, "%s%08X", w ? " " : "", v);
++                }
++                fprintf(stderr, "]");
++              }
++            } }
+           fprintf(stderr, "\n"); fflush(stderr);
+         } } }
  
 diff --git a/tests/test_ppu_vmx_neon.c b/tests/test_ppu_vmx_neon.c
 new file mode 100644

@@ -40,7 +40,7 @@
 #include <cstdlib>
 #include <cstring>
 
-extern uint8_t* vm_base;
+extern "C" uint8_t* vm_base;
 
 static double s_aspect = 0.0;   /* the wide aspect asked for; 0 = 16:9 */
 static double s_k = 1.0;        /* s_aspect / (16/9) */

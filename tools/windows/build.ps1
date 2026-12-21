@@ -136,6 +136,65 @@ try {
             "-DHS_WINDOWS_VULKAN=$(if ($Vulkan) { 'ON' } else { 'OFF' })"
         )
         if ($GlslangSource)    { $cmakeArgs += "-DHS_GLSLANG_SOURCE=$GlslangSource" }
+        elseif ($env:VULKAN_SDK) {
+            $sdkSlash = $env:VULKAN_SDK -replace '\\', '/'
+            if (Test-Path (Join-Path $env:VULKAN_SDK "Lib\glslang.lib")) {
+                # The LunarG SDK's packaged glslang/SPIRV-Tools CMake configs
+                # compute their install prefix one directory too shallow for
+                # their own layout (Lib/cmake/<pkg>/<subdir>). Emit thin shims
+                # that import the same SDK libraries with correct paths.
+                $shim = Join-Path $CacheDir "vk_cmake_shim"
+                New-Item -ItemType Directory -Force -Path $shim | Out-Null
+                @"
+set(_vk "$sdkSlash")
+if(NOT TARGET SPIRV-Tools-static)
+    add_library(SPIRV-Tools-static STATIC IMPORTED)
+    set_target_properties(SPIRV-Tools-static PROPERTIES
+        IMPORTED_LOCATION "`${_vk}/Lib/SPIRV-Tools.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "`${_vk}/Include")
+endif()
+if(NOT TARGET SPIRV-Tools-opt)
+    add_library(SPIRV-Tools-opt STATIC IMPORTED)
+    set_target_properties(SPIRV-Tools-opt PROPERTIES
+        IMPORTED_LOCATION "`${_vk}/Lib/SPIRV-Tools-opt.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "`${_vk}/Include"
+        INTERFACE_LINK_LIBRARIES SPIRV-Tools-static)
+endif()
+"@ | Set-Content -Path (Join-Path $shim "SPIRV-Tools-optConfig.cmake")
+                @"
+set(_vk "$sdkSlash")
+set(glslang_VERSION "sdk")
+include(CMakeFindDependencyMacro)
+find_dependency(SPIRV-Tools-opt)
+function(_hs_import_glslang name location)
+    if(NOT TARGET glslang::`${name})
+        add_library(glslang::`${name} STATIC IMPORTED)
+        set_target_properties(glslang::`${name} PROPERTIES
+            IMPORTED_LOCATION "`${location}"
+            IMPORTED_LINK_INTERFACE_LANGUAGES "CXX"
+            INTERFACE_INCLUDE_DIRECTORIES "`${_vk}/Include")
+    endif()
+endfunction()
+_hs_import_glslang(SPIRV "`${_vk}/Lib/SPIRV.lib")
+_hs_import_glslang(OSDependent "`${_vk}/Lib/OSDependent.lib")
+_hs_import_glslang(glslang "`${_vk}/Lib/glslang.lib")
+_hs_import_glslang(MachineIndependent "`${_vk}/Lib/MachineIndependent.lib")
+_hs_import_glslang(GenericCodeGen "`${_vk}/Lib/GenericCodeGen.lib")
+_hs_import_glslang(glslang-default-resource-limits "`${_vk}/Lib/glslang-default-resource-limits.lib")
+set_target_properties(glslang::SPIRV PROPERTIES INTERFACE_LINK_LIBRARIES "glslang::glslang;SPIRV-Tools-opt")
+set_target_properties(glslang::glslang PROPERTIES INTERFACE_LINK_LIBRARIES "SPIRV-Tools-opt")
+set_target_properties(glslang::MachineIndependent PROPERTIES INTERFACE_LINK_LIBRARIES "glslang::glslang")
+"@ | Set-Content -Path (Join-Path $shim "glslang-config.cmake")
+                $cmakeArgs += "-Dglslang_DIR=$shim"
+                $cmakeArgs += "-DSPIRV-Tools-opt_DIR=$shim"
+            }
+            else {
+                $sdkGlslang = Join-Path $env:VULKAN_SDK "Lib\cmake\glslang\glslang"
+                if (Test-Path (Join-Path $sdkGlslang "glslang-config.cmake")) {
+                    $cmakeArgs += "-Dglslang_DIR=$sdkGlslang"
+                }
+            }
+        }
         if ($FfmpegIncludeDir) { $cmakeArgs += "-DHS_FFMPEG_INCLUDE_DIR=$FfmpegIncludeDir" }
         if ($env:VULKAN_SDK)   { $cmakeArgs += "-DCMAKE_PREFIX_PATH=$env:VULKAN_SDK" }
 
@@ -149,9 +208,9 @@ try {
         & ninja build.ninja | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "ninja build.ninja failed" }
 
-        $plan = & ninja -n $Target 2>&1
-        $steps = ($plan | Where-Object { $_ -match '^\[' }).Count
-        $chunks = ($plan | Select-String -Pattern 'ppu_recomp_[0-9]+\.cpp\.obj' -AllMatches |
+        $plan = @(& ninja -n $Target 2>&1)
+        $steps = @($plan | Where-Object { $_ -match '^\[' }).Count
+        $chunks = @($plan | Select-String -Pattern 'ppu_recomp_[0-9]+\.cpp\.obj' -AllMatches |
             ForEach-Object { $_.Matches.Value } | Sort-Object -Unique).Count
         Write-Host "windows build: $Target, $steps steps, $chunks lifted chunks"
         if ($Check) { exit 0 }
