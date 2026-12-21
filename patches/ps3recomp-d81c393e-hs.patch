@@ -24431,6 +24431,58 @@ index b68b18e8..03cb2258 100644
      }
  
      /* Mark tag as in-progress */
+diff --git a/runtime/spu/spu_drain.c b/runtime/spu/spu_drain.c
+index 077a1b91..0408720a 100644
+--- a/runtime/spu/spu_drain.c
++++ b/runtime/spu/spu_drain.c
+@@ -93,10 +93,16 @@ static int spu_task_launch_diagnostics(void)
+ /* A drain may resolve the history TLS address once for its owning frame.
+  * Keep checkpoint order: stack reset can unwind before steps increment, and
+  * guest calls can change PM-flow, PC and steps before the next hop. */
++static int spu_recent_pc_enabled(void)
++{
++    static int s_on = -1;
++    if (s_on < 0) { const char* e = getenv("SPU_RECENT_PC"); s_on = !(e && e[0] == '0'); }
++    return s_on;
++}
+ SPU_DRAIN_INLINE void spu_task_launch_check_inline(spu_context* ctx, void* fn,
+                                                   spu_recent_history* recent)
+ {
+-    recent->pc[recent->n++ & 31] = (uint32_t)ctx->pc & SPU_LS_MASK;
++    if (recent) recent->pc[recent->n++ & 31] = (uint32_t)ctx->pc & SPU_LS_MASK;
+     extern void spu_check_stack_reset(spu_context*, void (*)(spu_context*));
+     if (spu_stack_reset_needed(ctx))
+         spu_check_stack_reset(ctx, (void (*)(spu_context*))fn);
+@@ -146,7 +152,7 @@ static void spu_job_ls0_note(const spu_context* ctx)
+ 
+ void spu_task_launch_check(spu_context* ctx, void* fn)
+ {
+-    spu_task_launch_check_inline(ctx, fn, &t_recent);
++    spu_task_launch_check_inline(ctx, fn, spu_recent_pc_enabled() ? &t_recent : NULL);
+ }
+ 
+ SPU_DRAIN_INLINE void spu_drain_hop_inline(spu_context* ctx,
+@@ -160,7 +166,7 @@ SPU_DRAIN_INLINE void spu_drain_hop_inline(spu_context* ctx,
+ 
+ void spu_drain_hop(spu_context* ctx, void (*fn)(spu_context*))
+ {
+-    spu_drain_hop_inline(ctx, fn, &t_recent);
++    spu_drain_hop_inline(ctx, fn, spu_recent_pc_enabled() ? &t_recent : NULL);
+ }
+ 
+ static void spu_task_launch_slow(spu_context* ctx)
+@@ -556,8 +562,9 @@ void spu_drain_call(spu_context* ctx, uint32_t return_pc)
+     spu_irq_frame f;
+     f.prev = 0; f.depth = 0; f.image_id = 0;
+     /* Nested contexts/drains share this thread's cursor. Only its address is
+-     * stable across guest calls and IRQ longjmps, never the stored contents. */
+-    spu_recent_history* const recent = &t_recent;
++     * stable across guest calls and IRQ longjmps, never the stored contents.
++     * SPU_RECENT_PC=0 skips the TLS lookup on dlopen'd Android libraries. */
++    spu_recent_history* const recent = spu_recent_pc_enabled() ? &t_recent : NULL;
+     /* The pending-transfer slot is thread-local, and on Darwin every access
+      * to a thread-local is a call to the TLV resolver. The slot's address is
+      * fixed for the life of this host thread, and a drain never leaves its
 diff --git a/runtime/spu/spu_helpers.h b/runtime/spu/spu_helpers.h
 index 34c6c75d..78b2eb4e 100644
 --- a/runtime/spu/spu_helpers.h

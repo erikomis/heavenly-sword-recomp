@@ -64,12 +64,12 @@ for elf in "$IMG"/spu_*.elf; do
         [[ -n "$ptr" ]] && cmd+=(--extra-funcs "$ptr")
     fi
     echo "[lift_spu] ${stem}${ce:+ (code-end $ce)}"
-    # Keep guest SPU registers in C locals and defer float range checks on
-    # spu_0001 (FMOD Ex mixer, ~13% of all CPU on Android) and spu_0002 (Havok
-    # integrate). spu_0000 stays plain so tools/spu_patches.py's slot_rereq
-    # pattern matches verbatim. HS_SPU_IMG_PROMOTE=0 lifts plainly.
+    # Keep guest SPU registers in C locals and defer float range checks on all
+    # embedded SPU images (spu_0000 Havok collide, spu_0001 FMOD Ex mixer,
+    # spu_0002 Havok integrate). tools/spu_patches.py's slot_rereq block in
+    # spu_0000 (0x1A2DC) still matches verbatim. HS_SPU_IMG_PROMOTE=0 lifts plainly.
     local_env=()
-    if [ "${HS_SPU_IMG_PROMOTE:-1}" != 0 ] && [[ "${stem%%_at_*}" != "spu_0000" ]]; then
+    if [ "${HS_SPU_IMG_PROMOTE:-1}" != 0 ]; then
         local_env=(SPU_LIFT_PROMOTE_REGS=1 SPU_LIFT_DEFER_FLOAT=1)
     fi
     env "${local_env[@]}" "${cmd[@]}" > "$HS_ROOT/cache/lift_spu_${stem}.log" 2>&1 || {

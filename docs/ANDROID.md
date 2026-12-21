@@ -275,6 +275,36 @@ From the ports above and from other Android recomps (research 2026-12-17):
     - Chapter 1 courtyard fight ("The Art of Battle"): **20.1–20.3 fps**
       against **16.0–16.7 fps** before (+22%, surpassing the earlier 18.6–19.0
       PGO build without PGO), PSS **749 MB** (was 930 MB), zero visual glitches.
+- 2026-12-21: CPU, SPU, and audio stability pass (branch
+  `feat/vulkan-android-windows`, same tablet TB390FU, 720p):
+  - **SPU promoted registers + deferred float checks across all SPU images &
+    policy module** (`tools/lift_spu.sh`, `tools/lift_pm.py`): `spu_0000`
+    (Havok collide, 1,505/1,680 funcs, `slot_rereq` matches verbatim),
+    `spu_0001` (FMOD Ex mixer), `spu_0002` (Havok integrate), and `hs_job_pm`.
+  - **Studio-clean audio** (`cellAudio.c`, `host_nice.h`, `port/hs_android.cpp`):
+    fixed `AUDIO_ELASTIC=16` burst-draining FMOD's 8-block ring (pre-queues
+    silence in SDL2 + 512-sample AAudio buffer), moved `spu FMOD` off the two
+    2.0 GHz slow cores onto the six fast cores (`HS_FMOD_SLOW=1` reverts),
+    and boosted `audio mix` + `spu FMOD` to `nice -16` (`PS3_BOOST_NICE`).
+    `AUDIO_RATE=1` dropped from **40–59 holes/s (50% silent)** to **187.5
+    blocks/s, 0.0% silent, 0 skips, 0 underruns, 0+0 holes**.
+  - **Ranged VS constant uploads & FIFO fast-path** (`rsx_vp_decompiler.c`,
+    `rsx_draw_engine.c`, `rsx_vulkan_backend.c`, ported from `pes13-recomp`):
+    copies only the `vp_c[]` rows each vertex shader reads + viewport tail
+    (`PS3RECOMP_VK_VPC_FULL=1` reverts) and skips texture-decode invalidation
+    on VP/constant FIFO uploads. Benefits both Android and Windows Vulkan.
+  - **Compiler flags, async batching, TLS & WFE job-wait relax**:
+    `-O3 -fno-semantic-interposition -fomit-frame-pointer` on runtime + SPU
+    and `-fno-semantic-interposition -fomit-frame-pointer` on PPU chunks;
+    `VK_DRAW_BATCH_ASYNC=1` enabled by default on Android (RSX CPU 11.6% →
+    7.05%, `blit_ms` 0.67–1.25 ms, `descriptor set kept` 20–26%, zero visual
+    glitches); `SPU_SPIN_WATCH=0`, `SPU_DMA_REPEAT_LIMIT=0`, `SPU_RECENT_PC=0`;
+    `SPU_LOCKLINE_SPIN=512`; `tools/ppu_spin_wfe.py` + `HS_JOBWAIT_WFE=1`
+    (`ldaxr`+`wfe` on `func_00CAE0E8`/`func_00CAE13C`).
+  - Measured on TB390FU (`audio_spu_prof`, `wfe_ranged_audio`, `pgo_v1_o3_ch1`,
+    `spu0_promote_ch1`): Chapter 1 courtyard rose to **25.4–27.0 fps**
+    (no-PGO) and **26–30.0 fps** (`29.8 fps` on fort climb, `30.03 fps`
+    window, `0` audio holes, `0` visual glitches) with PGO v1.
 
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the

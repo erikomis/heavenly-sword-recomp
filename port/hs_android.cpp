@@ -622,6 +622,7 @@ void hs_android_setup(int* argc, char*** argv)
     set_default("PPU_HOTREAD", "0");
     set_default("SPU_SPIN_WATCH", "0");
     set_default("SPU_DMA_REPEAT_LIMIT", "0");
+    set_default("SPU_RECENT_PC", "0");
     /* Short lock-line spin (~5 us) before futex park: keeps contended SPU
      * GETLLAR/PUTLLC handoffs snappy without wasting cores. (SPU_LOCKLINE_WFE=1
      * regressed to 38% CPU in simpleperf because 256 x <=100 us WFE waits
