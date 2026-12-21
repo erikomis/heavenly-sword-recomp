@@ -261,6 +261,20 @@ From the ports above and from other Android recomps (research 2026-12-17):
     split 64 MB UBO ring + age-2 deferred destruction now lets `VK_DESC_CACHE`
     stay active with async batching (default on Windows; opt-in via `env.txt`
     on Android for testing).
+  - **Adreno TBDR scratch-depth discard (`VK_SCRATCH_DEPTH_DISCARD=1`)**,
+    **MRU framebuffer cache**, **`PPU_HOTREAD=0`** (removes `__tlsdesc_dynamic`
+    from out-of-line `vm_read*`), **failed pipeline variant caching**
+    (`variant_failed` bitmask, stopping 53+ mid-battle recompile retries),
+    and **audio fixes** (`AUDIO_ELASTIC=16` honored in `cellAudio.c`,
+    `PS3_AUDIO_DOWNMIX=itu` soft-limited downmix, 1 µs timer slack on the
+    audio mix thread).
+  - Measured on the tablet (TB390FU, `vkopt1` & `vkopt_play`, default no-PGO
+    build with `lift_opt`, 720p):
+    - 3D main menu: **43.4 fps**, `blit_ms avg=0.81 ms`, `descriptor set kept`
+      **33%** (was 0%), clean audio (`AUDIO_ELASTIC=16` active).
+    - Chapter 1 courtyard fight ("The Art of Battle"): **20.1–20.3 fps**
+      against **16.0–16.7 fps** before (+22%, surpassing the earlier 18.6–19.0
+      PGO build without PGO), PSS **749 MB** (was 930 MB), zero visual glitches.
 
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the
