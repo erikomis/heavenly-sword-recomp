@@ -200,6 +200,7 @@ void hs_windows_setup(int* argc, char*** argv)
     win_set_default("SPU_SPIN_WATCH", "0");
     win_set_default("SPU_DMA_REPEAT_LIMIT", "0");
     win_set_default("SPU_RECENT_PC", "0");
+    win_set_default("PS3RECOMP_ENG_TEXHASH_EVERY", "16");
     if (win_exists(r + "/port/input.toml"))
         win_set_default("PS3_INPUT_MAP", r + "/port/input.toml");
     else if (win_exists(r + "/input.toml"))

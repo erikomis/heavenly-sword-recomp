@@ -627,6 +627,7 @@ void hs_android_setup(int* argc, char*** argv)
     set_default("PS3RECOMP_VK_GUEST_PROGRAMS", "1");
     set_default("VK_DRAW_BATCH", "1");
     set_default("VK_DRAW_BATCH_ASYNC", "1");
+    set_default("VK_DRAW_BATCH_MAX", "1024");
     set_default("VK_NARROW_BARRIERS", "1");
     /* 1:1 720p swapchain by default on Android (override with 0 or 1080 in
      * env.txt): lets Android's Hardware Composer/DPU scale 720p to the 2190+
