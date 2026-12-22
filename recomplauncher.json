@@ -3,22 +3,25 @@
   "format": 1,
   "name": "Heavenly Sword",
   "repo": "erikomis/heavenly-sword-recomp",
-  "game": {
-    "kind": "iso_or_folder",
-    "label": "Your own copy of Heavenly Sword, US disc BCUS98132: its decrypted disc image (.iso), or its folder with PS3_GAME and PS3_DISC.SFB in it (as RPCS3 uses). Other regions don't work yet.",
-    "check": {
-      "file": "PS3_DISC.SFB",
-      "iso9660": "PS3_DISC.SFB",
-      "ids": ["BCUS98132"]
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your own copy of Heavenly Sword, US disc BCUS98132: its decrypted disc image (.iso), or its folder with PS3_GAME and PS3_DISC.SFB in it (as RPCS3 uses). Other regions don't work yet.",
+      "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["iso"] }],
+      "check": {
+        "file": "PS3_DISC.SFB",
+        "iso9660": "PS3_DISC.SFB",
+        "ids": ["BCUS98132"]
+      }
     }
-  },
+  ],
   "start": {
     "program": ["Heavenly Sword Launcher.app/Contents/MacOS/heavenly-sword-launcher"],
-    "args": ["--play", "--game", "{game}"]
+    "args": ["--play", "--game", "{input:game}"]
   },
   "prepare": {
     "program": ["Heavenly Sword Launcher.app/Contents/MacOS/heavenly-sword-launcher"],
-    "args": ["--prepare", "--game", "{game}"],
+    "args": ["--prepare", "--game", "{input:game}"],
     "label": "Building the game for your Mac from your disc (the first time takes 30 to 60 minutes and about 6 GB; macOS may ask once to install Apple's Command Line Tools, and missing build tools are installed with Homebrew)"
   },
   "config": [

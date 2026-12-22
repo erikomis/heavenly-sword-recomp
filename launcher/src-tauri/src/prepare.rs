@@ -1082,15 +1082,22 @@ mod tests {
         let p = profile();
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let program = format!("{}.app/Contents/MacOS/{}", conf["productName"].as_str().unwrap(), env!("CARGO_PKG_NAME"));
-        let strs = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|a| a.as_str().unwrap().replace("{game}", "/x/hs.iso")).collect::<Vec<_>>();
+        let strs = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|a| a.as_str().unwrap().replace("{input:game}", "/x/hs.iso")).collect::<Vec<_>>();
         for part in ["start", "prepare"] {
             assert_eq!(strs(&p[part]["program"]), [program.clone()], "{part}");
         }
         let argv = |part: &str| std::iter::once("launcher".to_string()).chain(strs(&p[part]["args"])).collect::<Vec<_>>();
         assert_eq!(mode(&argv("start"), true), Mode::PlayDirect { game: Some("/x/hs.iso".into()) });
         assert_eq!(mode(&argv("prepare"), true), Mode::Prepare { game: Some("/x/hs.iso".into()) });
-        assert_eq!(p["game"]["check"]["ids"][0].as_str(), Some(TITLE_ID));
-        assert!(p["game"]["label"].as_str().unwrap().contains(TITLE_ID));
+        // the disc is the "game" input (the SDK's inputs; the old top-level
+        // "game" object is deprecated), as a folder or an .iso file
+        let input = &p["inputs"][0];
+        assert_eq!(input["id"].as_str(), Some("game"));
+        assert!(p.get("game").is_none(), "the deprecated top-level game is back");
+        assert_eq!(input["check"]["ids"][0].as_str(), Some(TITLE_ID));
+        assert!(input["label"].as_str().unwrap().contains(TITLE_ID));
+        let kinds: Vec<_> = input["formats"].as_array().unwrap().iter().map(|f| f["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["folder", "file"]);
         // the folders are the launcher's data folder (data_root on macOS)
         let data = "{home}/Library/Application Support/heavenly-sword-recomp";
         assert_eq!(p["config"][0]["file"][0]["path"].as_str(), Some(format!("{data}/launcher.json").as_str()));
