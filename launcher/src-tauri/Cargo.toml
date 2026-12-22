@@ -1,6 +1,6 @@
 [package]
 name = "heavenly-sword-launcher"
-version = "0.1.3"
+version = "0.1.4"
 description = "Launcher for the Heavenly Sword static-recompilation port: your disc, the build, settings, play"
 license = "MIT"
 edition = "2021"

@@ -12,7 +12,7 @@ em Metal. Não é um emulador.
 **Ele inicia, joga o prólogo inteiro e roda a batalha do forte do capítulo
 1**, a 59,7–59,8 fps de média em probes limpas do pátio num Apple silicon (os
 menus e os vídeos ficam nos 30 do próprio jogo). O [app](#o-app) (última
-release: v0.1.3) ou [um terminal](#compilando-a-partir-do-código) recompila o
+release: v0.1.4) ou [um terminal](#compilando-a-partir-do-código) recompila o
 jogo a partir do seu próprio disco.
 
 | | |
@@ -73,8 +73,8 @@ Você precisa de um Mac com Apple silicon e do seu próprio **disco de Heavenly
 Sword** (a versão americana `BCUS98132`), como imagem de disco (`.iso`) ou
 uma pasta que tenha `PS3_GAME`.
 
-1. Baixe o `heavenly-sword-recomp_0.1.3_aarch64.dmg` da
-   [release v0.1.3](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.3)
+1. Baixe o `heavenly-sword-recomp_0.1.4_aarch64.dmg` da
+   [release v0.1.4](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.4)
    (a [página de releases](https://github.com/erikomis/heavenly-sword-recomp/releases)
    mostra se há uma mais nova) e arraste o app para Aplicativos. Ele é
    assinado ad hoc, mas não é notarizado: na primeira vez o macOS diz que

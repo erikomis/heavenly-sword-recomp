@@ -11,7 +11,7 @@ graphics on Metal. It is not an emulator.
 
 **It boots, plays the prologue through and runs chapter 1's fort battle**,
 at 59.7–59.8 fps mean in clean courtyard probes on Apple silicon (menus and
-videos stay at the game's 30). The [app](#the-app) (latest release: v0.1.3)
+videos stay at the game's 30). The [app](#the-app) (latest release: v0.1.4)
 or [a terminal](#building-from-source) rebuilds the game from your own disc.
 
 | | |
@@ -71,8 +71,8 @@ Details and next steps in [ROADMAP.md](ROADMAP.md).
 You need an Apple-silicon Mac and your own **Heavenly Sword disc** (the US
 release `BCUS98132`), as a disc image (`.iso`) or a folder holding `PS3_GAME`.
 
-1. Download `heavenly-sword-recomp_0.1.3_aarch64.dmg` from the
-   [v0.1.3 release](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.3)
+1. Download `heavenly-sword-recomp_0.1.4_aarch64.dmg` from the
+   [v0.1.4 release](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.4)
    (the [releases page](https://github.com/erikomis/heavenly-sword-recomp/releases)
    lists any newer one) and drag the app to Applications. It is signed ad hoc
    but not notarized: the first time macOS says it "could not verify" the app
