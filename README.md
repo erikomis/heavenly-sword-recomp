@@ -71,7 +71,21 @@ Details and next steps in [ROADMAP.md](ROADMAP.md).
 You need an Apple-silicon Mac and your own **Heavenly Sword disc** (the US
 release `BCUS98132`), as a disc image (`.iso`) or a folder holding `PS3_GAME`.
 
-1. Download `heavenly-sword-recomp_0.1.4_aarch64.dmg` from the
+1. Paste this in Terminal. It installs the latest release's app in
+   Applications and opens it, with no "could not verify" warning:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/erikomis/heavenly-sword-recomp/main/launcher/scripts/install-mac.sh | zsh
+   ```
+
+   The app isn't notarized by Apple (that takes a paid Developer ID), so
+   macOS warns about it when a browser downloaded it. The
+   [script](launcher/scripts/install-mac.sh) downloads it with curl, which
+   doesn't mark it that way. Before installing, it checks the release's
+   SHA-256 and the app's signature. Running it again updates the app, and
+   keeps your game and saves.
+
+   Or download `heavenly-sword-recomp_0.1.4_aarch64.dmg` from the
    [v0.1.4 release](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.4)
    (the [releases page](https://github.com/erikomis/heavenly-sword-recomp/releases)
    lists any newer one) and drag the app to Applications. It is signed ad hoc
@@ -80,7 +94,7 @@ release `BCUS98132`), as a disc image (`.iso`) or a folder holding `PS3_GAME`.
    Security > Open Anyway). To build the app yourself instead:
    `tools/rebuild.sh launcher` (Node 20+ and Rust) puts it in
    `build/launcher/`.
-2. **Home > Install the game**: pick your disc image. The app lists what your
+2. **Home > Install the game**: pick your disc image or its folder. The app lists what your
    Mac still needs (Xcode Command Line Tools, a few Homebrew packages), then
    decrypts, translates and compiles the game from your disc: 30 to 60
    minutes and about 6 GB the first time. No keys ship with it: the SELF key

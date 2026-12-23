@@ -73,7 +73,21 @@ Você precisa de um Mac com Apple silicon e do seu próprio **disco de Heavenly
 Sword** (a versão americana `BCUS98132`), como imagem de disco (`.iso`) ou
 uma pasta que tenha `PS3_GAME`.
 
-1. Baixe o `heavenly-sword-recomp_0.1.4_aarch64.dmg` da
+1. Cole isto no Terminal. O comando instala o app da última release em
+   Aplicativos e o abre, sem o aviso de "não pôde verificar":
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/erikomis/heavenly-sword-recomp/main/launcher/scripts/install-mac.sh | zsh
+   ```
+
+   O app não é notarizado pela Apple (isso exige um Developer ID pago), então
+   o macOS desconfia dele quando ele vem de um download pelo navegador. O
+   [script](launcher/scripts/install-mac.sh) baixa com o curl, que não marca o
+   arquivo assim. Antes de instalar, ele confere o SHA-256 da release e a
+   assinatura do app. Rodar de novo atualiza o app e mantém o seu jogo e os
+   seus saves.
+
+   Ou baixe o `heavenly-sword-recomp_0.1.4_aarch64.dmg` da
    [release v0.1.4](https://github.com/erikomis/heavenly-sword-recomp/releases/tag/v0.1.4)
    (a [página de releases](https://github.com/erikomis/heavenly-sword-recomp/releases)
    mostra se há uma mais nova) e arraste o app para Aplicativos. Ele é
@@ -82,7 +96,8 @@ uma pasta que tenha `PS3_GAME`.
    (ou Ajustes do Sistema > Privacidade e Segurança > Abrir Mesmo Assim). Para
    compilar o app você mesmo: `tools/rebuild.sh launcher` (Node 20+ e Rust)
    o coloca em `build/launcher/`.
-2. **Início > Instalar o jogo**: escolha a imagem do seu disco. O app lista o
+2. **Início > Instalar o jogo**: escolha a imagem do seu disco ou a pasta
+   dele. O app lista o
    que ainda falta no seu Mac (Xcode Command Line Tools, alguns pacotes do
    Homebrew) e depois descriptografa, traduz e compila o jogo a partir do seu
    disco: de 30 a 60 minutos e cerca de 6 GB na primeira vez. Nenhuma chave
