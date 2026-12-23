@@ -1,4 +1,4 @@
-# Heavenly Sword — static recompilation for PC (macOS)
+# Heavenly Sword — static recompilation for PC (macOS; Windows and Android experimental)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
@@ -7,7 +7,9 @@
 A native port of **Heavenly Sword** (PS3, disc `BCUS98132`, v01.00) to
 **macOS/arm64**, built with static recompilation: the game's PowerPC and SPU
 code is translated to C/C++ and compiled into a native executable, with
-graphics on Metal. It is not an emulator.
+graphics on Metal. It is not an emulator. The same translation also builds
+for **Windows** (x86_64, Vulkan or D3D12, experimental) and **Android**
+(arm64, Vulkan, in progress on a Snapdragon tablet).
 
 **It boots, plays the prologue through and runs chapter 1's fort battle**,
 at 59.7–59.8 fps mean in clean courtyard probes on Apple silicon (menus and
@@ -33,8 +35,8 @@ the layout, tools, launcher and toolkit patch of the author's
 
 > [!WARNING]
 > **Early alpha, not played from start to finish.** The game runs from boot
-> through the prologue and into chapter 1's fort battle, only on Apple
-> silicon macOS. The rest of the game has not been played yet. What is
+> through the prologue and into chapter 1's fort battle on Apple silicon
+> macOS; Windows and Android are experimental. The rest of the game has not been played yet. What is
 > missing is in [ROADMAP.md](ROADMAP.md).
 
 > **This repository contains no game data, no firmware, no Sony keys and
@@ -62,6 +64,7 @@ the layout, tools, launcher and toolkit patch of the author's
 | RecompLauncher (`recomplauncher.json`, headless install and play) | 🧪 new, not listed yet |
 | Whole game | ❓ chapter 1 has not been played through yet |
 | Windows | 🧪 experimental: built from source ([docs/WINDOWS.md](docs/WINDOWS.md)), played from the app; the prologue battle at 1440p runs at 23–28 fps |
+| Android | 🚧 in progress: a native arm64 Vulkan APK built on your Mac from your own disc ([docs/ANDROID.md](docs/ANDROID.md)), touch controls and pads; chapter 1's fight at 720p runs at 21–22 fps on a Snapdragon 8s Gen 4 tablet, the goal is a steady 30 |
 | Linux | ⏳ planned |
 
 Details and next steps in [ROADMAP.md](ROADMAP.md).
@@ -100,6 +103,17 @@ release `BCUS98132`), as a disc image (`.iso`) or a folder holding `PS3_GAME`.
    minutes and about 6 GB the first time. No keys ship with it: the SELF key
    is read from RPCS3's public source on your Mac, only to decrypt your disc.
 3. **Play**.
+
+**On Windows** (experimental): build from source with
+[docs/WINDOWS.md](docs/WINDOWS.md) (`tools/windows/setup_deps.ps1`, then
+`tools/windows/build.ps1`), then play with `tools/windows/run.ps1` or the
+app's Play button. Installing from the app is macOS only for now.
+
+**On Android** (in progress, not yet at 30 fps): the app's Android card
+builds an APK on your Mac from the game you installed there, and installs
+it on a tablet connected by USB. The APK carries your own copy, so it is
+never published. How it works and where it stands:
+[docs/ANDROID.md](docs/ANDROID.md).
 
 From [RecompLauncher](https://recomplauncher.com) the same steps run without
 the app's window once the game is listed there: each release carries
@@ -154,6 +168,9 @@ controls (live remapping), a performance HUD (fps, frame time, CPU/GPU) and
 - The first time the game shows a new effect its shaders are translated,
   which stalls a frame; the shader cache makes each one a one-time cost.
 - Windows is experimental (built from source, below 30 fps in big battles at 1440p); Linux is not supported yet.
+- Android is in progress: 21–22 fps in chapter 1's fight at 720p on the
+  test tablet, whose CPU reaches about 102 °C; a rare freeze in the cloth
+  solver job is still open.
 
 ## Work in progress
 
@@ -167,6 +184,9 @@ What is being worked on now (details in [ROADMAP.md](ROADMAP.md)):
   page on this game. From v0.1.1 it updates itself (Updates > Download and
   install).
 - **Windows:** a steady 30 fps in big battles at 1440p, then installing from the app. **Linux:** planned.
+- **Android:** a steady 30 fps at 720p in chapter 1's fight, and less heat:
+  the SPU job modules' speed (the frame waits on them), the GPU clock left
+  to the governor, the freeze in the cloth solver job.
 
 ## Building from source
 

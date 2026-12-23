@@ -3,9 +3,10 @@
 🌐 [English](ROADMAP.md) · **Português (BR)**
 
 Estado do port nativo de Heavenly Sword (`BCUS98132`, disco v01.00) para
-macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
+macOS/arm64 (com builds experimentais para Windows e Android) e o que vem
+a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 
-## Visão geral (2026-12-02)
+## Visão geral (2026-12-23)
 
 - **Roda:** boot, logos, a instalação dos dados do jogo, a tela de título, o
   menu principal e o vídeo de apresentação dele, o prólogo inteiro
@@ -22,8 +23,13 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
 - **App:** o launcher (do port do Afro Samurai) e uma entrada no
   RecompLauncher chegaram em 2026-11-30; a primeira release, v0.1.0, em
   2026-12-01.
+- **Outras plataformas:** o Windows compila a partir do código e roda
+  (experimental, 23–28 fps em 1440p na batalha do prólogo); o Android está
+  em andamento num tablet Snapdragon 8s Gen 4 (21–22 fps na luta do
+  capítulo 1 em 720p, meta de 30 estáveis). Detalhes em
+  [Outras plataformas](#outras-plataformas).
 - **Ainda não:** o capítulo 1 jogado até o fim, o resto da história, uma
-  sessão inteira com controle, Windows e Linux.
+  sessão inteira com controle, 30 estáveis no Windows e no Android, Linux.
 
 ---
 
@@ -337,6 +343,18 @@ macOS/arm64 e o que vem a seguir. `[x]` = feito e conferido; `[ ]` = a fazer.
       prólogo roda a 23-28 fps (26-27 com PGO): ainda não são 30 estáveis.
       Metade do quadro da thread principal é espera pelos jobs das SPUs,
       com as cinco lanes de jobs ociosas metade do tempo.
+- [ ] Android (em andamento desde 2026-12-17, [docs/ANDROID.md](docs/ANDROID.md)):
+      um build nativo arm64 da mesma tradução, desenhado com Vulkan,
+      empacotado num APK no Mac do jogador a partir do disco dele (o cartão
+      Android do app) e nunca publicado. No tablet de teste (Lenovo
+      TB390FU, Snapdragon 8s Gen 4, Adreno 825) ele inicia, joga o prólogo
+      e chega à luta do capítulo 1, com controles na tela e controles
+      físicos. Essa luta em 1152x720 roda a 21–22 fps (18 na manhã de
+      2026-12-22, 11–12 em 2026-12-17), com a CPU a uns 102 °C. Próximos
+      passos: a velocidade dos módulos de job da SPU (a thread principal
+      espera por eles), o clock da GPU livre para o governador (26 fps numa
+      execução, repetições pendentes), o travamento no job do solver de
+      tecido (uma execução em umas dez) e depois PGO por padrão.
 - [ ] Linux: o toolkit compila lá; o port, os scripts de build e o
       app precisam do trabalho que os outros ports fizeram.
 

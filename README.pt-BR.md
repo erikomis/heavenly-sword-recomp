@@ -1,4 +1,4 @@
-# Heavenly Sword — recompilação estática para PC (macOS)
+# Heavenly Sword — recompilação estática para PC (macOS; Windows e Android experimentais)
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
@@ -7,7 +7,9 @@
 Um port nativo de **Heavenly Sword** (PS3, disco `BCUS98132`, v01.00) para
 **macOS/arm64**, feito com recompilação estática: o código PowerPC e SPU do
 jogo é traduzido para C/C++ e compilado num executável nativo, com gráficos
-em Metal. Não é um emulador.
+em Metal. Não é um emulador. A mesma tradução também compila para
+**Windows** (x86_64, Vulkan ou D3D12, experimental) e **Android** (arm64,
+Vulkan, em andamento num tablet Snapdragon).
 
 **Ele inicia, joga o prólogo inteiro e roda a batalha do forte do capítulo
 1**, a 59,7–59,8 fps de média em probes limpas do pátio num Apple silicon (os
@@ -34,8 +36,8 @@ mesmo autor. Veja [CREDITS.pt-BR.md](CREDITS.pt-BR.md).
 
 > [!WARNING]
 > **Alpha inicial, não jogado do começo ao fim.** O jogo roda do boot até o
-> fim do prólogo e entra na batalha do forte do capítulo 1, só em macOS com
-> Apple silicon. O resto do jogo ainda não foi jogado. O que falta está no
+> fim do prólogo e entra na batalha do forte do capítulo 1 em macOS com
+> Apple silicon; Windows e Android são experimentais. O resto do jogo ainda não foi jogado. O que falta está no
 > [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
 > **Este repositório não contém dados do jogo, firmware, chaves da Sony nem
@@ -63,6 +65,7 @@ mesmo autor. Veja [CREDITS.pt-BR.md](CREDITS.pt-BR.md).
 | RecompLauncher (`recomplauncher.json`, instalar e jogar sem janela) | 🧪 novo, ainda não listado |
 | O jogo inteiro | ❓ o capítulo 1 ainda não foi jogado até o fim |
 | Windows | 🧪 experimental: compilado do código ([docs/WINDOWS.md](docs/WINDOWS.md)), jogado pelo app; a batalha do prólogo em 1440p roda a 23–28 fps |
+| Android | 🚧 em andamento: um APK nativo arm64 com Vulkan, gerado no seu Mac a partir do seu próprio disco ([docs/ANDROID.md](docs/ANDROID.md)), controles na tela e controles físicos; a luta do capítulo 1 em 720p roda a 21–22 fps num tablet Snapdragon 8s Gen 4, a meta é 30 estáveis |
 | Linux | ⏳ planejado |
 
 Detalhes e próximos passos no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
@@ -104,6 +107,16 @@ uma pasta que tenha `PS3_GAME`.
    vem com ele: a chave SELF é lida do código público do RPCS3 no seu Mac, só
    para descriptografar o seu disco.
 3. **Jogar**.
+
+**No Windows** (experimental): compile a partir do código seguindo o
+[docs/WINDOWS.md](docs/WINDOWS.md) (`tools/windows/setup_deps.ps1`, depois
+`tools/windows/build.ps1`) e jogue com `tools/windows/run.ps1` ou com o
+botão Jogar do app. Instalar pelo app ainda é só no macOS.
+
+**No Android** (em andamento, ainda abaixo de 30 fps): o cartão Android do
+app gera um APK no seu Mac a partir do jogo instalado nele e instala num
+tablet ligado por USB. O APK leva a sua própria cópia, por isso nunca é
+publicado. Como funciona e onde está: [docs/ANDROID.md](docs/ANDROID.md).
 
 Pelo [RecompLauncher](https://recomplauncher.com), os mesmos passos rodam sem
 a janela do app assim que o jogo estiver listado lá: cada release traz o
@@ -160,6 +173,9 @@ CPU/GPU) e **Sair do jogo**.
   traduzidos, o que trava um quadro; o cache de shaders faz disso um custo
   único.
 - O Windows é experimental (compilado do código, abaixo de 30 fps nas batalhas grandes em 1440p); o Linux ainda não é suportado.
+- O Android está em andamento: 21–22 fps na luta do capítulo 1 em 720p no
+  tablet de teste, cuja CPU chega a uns 102 °C; um travamento raro no job do
+  solver de tecido ainda está aberto.
 
 ## Em andamento
 
@@ -174,6 +190,9 @@ O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md))
   páginas com este jogo. A partir da v0.1.1 ele se atualiza sozinho
   (Atualizações > Baixar e instalar).
 - **Windows:** 30 fps estáveis nas batalhas grandes em 1440p, depois instalar pelo app. **Linux:** planejado.
+- **Android:** 30 fps estáveis em 720p na luta do capítulo 1, e menos calor:
+  a velocidade dos módulos de job da SPU (o quadro espera por eles), o clock
+  da GPU livre para o governador, o travamento no job do solver de tecido.
 
 ## Compilando a partir do código
 

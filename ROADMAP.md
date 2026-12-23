@@ -3,9 +3,10 @@
 🌐 **English** · [Português (BR)](ROADMAP.pt-BR.md)
 
 Status of the native Heavenly Sword (`BCUS98132`, disc v01.00) port to
-macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
+macOS/arm64 (with experimental Windows and Android builds) and what comes
+next. `[x]` = done and verified; `[ ]` = to do.
 
-## Status at a glance (2026-12-02)
+## Status at a glance (2026-12-23)
 
 - **Runs:** boot, logos, the game data install, the title screen, the main
   menu and its attract video, the whole prologue (opening cinematic, first
@@ -19,8 +20,12 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
   fort-battle runs before, none in 42 since.
 - **App:** the launcher (from the Afro Samurai port) and a RecompLauncher
   entry landed on 2026-11-30; the first release, v0.1.0, on 2026-12-01.
+- **Other platforms:** Windows builds from source and plays (experimental,
+  23–28 fps at 1440p in the prologue battle); Android is in progress on a
+  Snapdragon 8s Gen 4 tablet (21–22 fps in chapter 1's fight at 720p, goal a
+  steady 30). Details under [Other platforms](#other-platforms).
 - **Not yet:** chapter 1 played through, the rest of the story, a full
-  controller session, Windows and Linux.
+  controller session, a steady 30 on Windows and Android, Linux.
 
 ---
 
@@ -317,6 +322,17 @@ macOS/arm64 and what comes next. `[x]` = done and verified; `[ ]` = to do.
       prologue battle runs at 23-28 fps (26-27 with PGO): not yet a steady
       30. Half of the main thread's frame is spent waiting for the SPU jobs
       while the five job lanes are about half idle.
+- [ ] Android (in progress since 2026-12-17, [docs/ANDROID.md](docs/ANDROID.md)):
+      a native arm64 build of the same lift, drawn with Vulkan, packed into
+      an APK on the player's Mac from their own disc (the app's Android
+      card) and never published. On the test tablet (Lenovo TB390FU,
+      Snapdragon 8s Gen 4, Adreno 825) it boots, plays the prologue and
+      reaches chapter 1's fight, with touch controls and pads. That fight at
+      1152x720 runs at 21–22 fps (18 on 2026-12-22 morning, 11–12 on
+      2026-12-17), with the CPU at about 102 °C. Next: the SPU job modules'
+      speed (the main thread waits on them), the GPU clock left to the
+      governor (26 fps in one run, repeats pending), the freeze in the cloth
+      solver job (one run of about ten), then PGO by default.
 - [ ] Linux: the toolkit builds there; the port needs the work Windows got.
 
 ### Out of scope for now

@@ -312,9 +312,56 @@ From the ports above and from other Android recomps (research 2026-12-17):
     Chapter 1 courtyard `t150`/`t180`): `mfc_for` vanished from simpleperf,
     `spu_lifted_lookup` fell `1.21% -> 0.53%`, `spu_drain_call` fell
     `1.16% -> 0.75%`, `FMOD spu_wrch` fell `0.95% -> 0.47%`, total CPU
-    samples dropped 38% (`65,956 -> 40,717`), and Chapter 1 courtyard rose
-    to **27.8 fps steady** (`dropped=0`, `0` audio holes, `descriptor set
+    samples dropped 38% (`65,956 -> 40,717`), and the run measured
+    **27.8 fps steady** (`dropped=0`, `0` audio holes, `descriptor set
     kept 28%`, `viewport+scissor kept 77%`).
+  - Correction (2026-12-22): that 27.8 fps, and the 25.4-30 fps above, are
+    not the chapter 1 fight. `loom_ctx_cache` was a 180 s run whose pad
+    script only starts a new game: its `t120` frame is the opening cutscene
+    (Nariko and Shen), on a tablet that had not heated up yet. The chapter 1
+    fight, measured the documented way (`tools/ch1_pad_script.py`, fliprate
+    430-500 s, CPU ~102 C, prime core held near 2.25 GHz), was 18.1 fps on
+    that build and 19.8-20.6 fps on the 2026-12-22 builds.
+- 2026-12-22/23, heat and the job wait. The chapter 1 fight, 430-500 s,
+  1152x720, a hot tablet (every arm ran at about 102 C mean, 104-106 C peak
+  on the CPU), one run each unless noted:
+
+  | build, setting | fps | worst 5 s | CPU |
+  |---|---|---|---|
+  | morning base (base2) | 18.2 | | 4.3 cores |
+  | native6, `VK_SUB_BATCH_MAX=0` (n6sub) | 21.3 | 18.9 | |
+  | native6, GPU clock not held, `HS_ADRENO_TURBO=0` (n6tb) | 26.0 | 23.3 | 3.7 cores |
+  | native7 (n7base) | 21.2 | 17.8 | 4.2 cores |
+  | native7, `HS_JOBWAIT_PARK=1` (n7park) | 21.2 | 18.8 | -3% |
+  | native7, `HS_ADPF_CRIT=1` (n7crit) | 20.7 | 17.5 | |
+  | native7, `HS_TIMERSLACK_ALL=0` (n7slack) | 20.8 | 18.3 | |
+  | native7, `HS_SUSTAINED=1` (n7sus; not supported on TB390FU) | 21.5 | 19.4 | |
+
+  - The job wait was decoded in Ghidra (`analysis/ghidra`, generated):
+    `func_00CAE0E8` waits until the smallest of seven u16 progress counters
+    at base+0x12..0x1E reaches a target, `func_00CAE13C` does it for every
+    queued job, `func_00CADCC8` is the same test without the wait (called
+    from `func_00B45264`, "is this job busy"). `HS_JOBWAIT_PARK=1`
+    (`port/main.cpp`) sleeps on a coherence watch of the counters' line
+    after 20 us: the three functions (5.3% of all samples) left the profile
+    at the same frame rate, so the main thread's wait is not the cost; the
+    jobs are.
+  - Both are defaults from native8: the job wait parks, and the GPU clock is
+    left to the governor. The 26 fps without the clock hold is one run,
+    with Nariko in another corner of the yard; two repeats against the old
+    default are still to run. Other ports on the same tablet measured the
+    same switch as neutral (inFAMOUS) or -10% (inFAMOUS 2).
+  - n6b froze at 418 s with the DMA ring on (`SPU_DMARING`): the policy
+    module lane had run job 207 (the cloth solver, `jobmod_56273c8e9287`),
+    fetched its next descriptor (0x1025FA00), issued a garbage transfer and
+    halted past the job's code. No stray DMA had touched its local store.
+    Open; with the PGO crash above, the reason PGO stays opt-in.
+  - 2026-12-23: `tools/lift_jobmods.sh` had lost the pointer-table entries
+    since 2026-12-22 10:19 (a comment between a line continuation and the
+    command dropped `LBP_JOBMOD_EXTRA_FUNCS`), so native6 to native8 ran the
+    routines the job modules reach through their function tables in the
+    SPU interpreter. Fixed; the numbers above are to be measured again on a
+    regenerated lift.
 
 - A probe that starts with the display asleep measures nothing: the
   activity gets no surface, the renderer never opens its window, and the
