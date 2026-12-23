@@ -45,6 +45,7 @@
  * names over pthreads and mmap, so the call sites below are written once. */
 #include "win32_compat.h"
 #include "host_worker_qos.h"
+#include "spu_coherency.h"   /* the job-wait line watch (HS_JOBWAIT_PARK) */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -157,8 +158,98 @@ void ps3_sampler_start(void);
  * monitor with ldaxr and sleeps in WFE (~10 ns wake on any SPU counter write,
  * or <=100 us via the kernel event stream), cutting Prime X4 heat and L3 bus
  * contention; on x86_64 emits _mm_pause(). HS_JOBWAIT_WFE=0 disables. */
+/* HS_JOBWAIT_PARK=1: past a short WFE phase, the waiting thread sleeps until
+ * the counters' line is written, instead of staying awake in WFE (on Android
+ * the kernel event stream ends a WFE every 100 us, so the core never idles
+ * and its time can't go to a job lane). What the loop is was read in Ghidra
+ * (analysis/ghidra): func_00CAE0E8 waits until the smallest of seven u16
+ * progress counters at base+0x12..0x1E reaches a target, func_00CAE13C does
+ * the same for every queued job; ea here is base+0x14, so ea-2..ea+0xA holds
+ * them all, inside one 128-byte line.
+ *
+ * The wake is the toolkit's coherence watch (spu_coh_watch_add): it marks the
+ * line, so every real write to it -- an SPU's MFC put or atomic, a PPU store
+ * or CAS -- calls hs_jobwait_written under the lock-line lock after the data
+ * is in memory. No wake can be lost: the waiter reads the generation, then
+ * compares the counters with what the previous call saw, and sleeps only if
+ * neither moved, under the same lock the writer takes to wake it. A write
+ * outside the coherent paths costs at most the 1 ms timeout. */
+static spu_coh_watch      s_jw_watch;
+static uint32_t           s_jw_line = 0;            /* 0: not armed */
+static volatile uint32_t  s_jw_gen = 0;
+static volatile uint32_t  s_jw_waiters = 0;
+static SRWLOCK            s_jw_lk = SRWLOCK_INIT;
+static CONDITION_VARIABLE s_jw_cv = CONDITION_VARIABLE_INIT;
+
+static void hs_jobwait_written(void*)
+{
+    __atomic_add_fetch(&s_jw_gen, 1u, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&s_jw_waiters, __ATOMIC_SEQ_CST)) {
+        AcquireSRWLockExclusive(&s_jw_lk);
+        ReleaseSRWLockExclusive(&s_jw_lk);
+        WakeAllConditionVariable(&s_jw_cv);
+    }
+}
+
+static int hs_jobwait_park(uint32_t ea)
+{
+    static int s_on = -1;
+    if (s_on < 0) {
+        const char* e = getenv("HS_JOBWAIT_PARK");
+        s_on = (e && e[0] == '1') ? 1 : 0;
+    }
+#if defined(_WIN32)
+    (void)ea; (void)s_on;
+    return 0;   /* not built or measured there yet (clock_gettime) */
+#else
+    if (!s_on || !vm_base || ea < 4u || (ea + 12u) > ppu_vm_size) return 0;
+    const uint32_t base = (ea - 4u) & ~3u;          /* covers ea-2..ea+0xA */
+    if ((base & ~127u) != ((base + 15u) & ~127u)) return 0;   /* spans lines */
+
+    /* Per waiting thread: the counters the last call saw, and since when.
+     * The first 20 us without a change stay in WFE, so a short wait never
+     * pays a sleep and a wake (a WFE can last 100 us, so this is time, not a
+     * count of calls). */
+    static thread_local uint32_t t_seen[4];
+    static thread_local uint32_t t_base = 0;
+    static thread_local uint64_t t_since = 0;
+    uint32_t now[4];
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint64_t ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    memcpy(now, vm_base + base, sizeof now);
+    if (t_base != base || memcmp(now, t_seen, sizeof now)) {
+        memcpy(t_seen, now, sizeof now); t_base = base; t_since = ns;
+        return 0;
+    }
+    if (ns - t_since < 20000u) return 0;
+
+    const uint32_t line = base & ~127u;
+    if (__atomic_load_n(&s_jw_line, __ATOMIC_ACQUIRE) != line) {
+        spu_lockline_lock();
+        if (s_jw_line != line) {
+            if (s_jw_line) spu_coh_watch_remove(&s_jw_watch);
+            spu_coh_watch_add(&s_jw_watch, line, hs_jobwait_written, nullptr);
+            __atomic_store_n(&s_jw_line, line, __ATOMIC_RELEASE);
+        }
+        spu_lockline_unlock();
+    }
+
+    const uint32_t g0 = __atomic_load_n(&s_jw_gen, __ATOMIC_SEQ_CST);
+    AcquireSRWLockExclusive(&s_jw_lk);
+    __atomic_add_fetch(&s_jw_waiters, 1u, __ATOMIC_SEQ_CST);
+    memcpy(now, vm_base + base, sizeof now);
+    if (__atomic_load_n(&s_jw_gen, __ATOMIC_SEQ_CST) == g0 && !memcmp(now, t_seen, sizeof now))
+        SleepConditionVariableSRW(&s_jw_cv, &s_jw_lk, 1, 0);
+    __atomic_sub_fetch(&s_jw_waiters, 1u, __ATOMIC_SEQ_CST);
+    ReleaseSRWLockExclusive(&s_jw_lk);
+    return 1;
+#endif
+}
+
 void hs_ppu_spin_relax(uint32_t ea)
 {
+    if (hs_jobwait_park(ea)) return;
 #if defined(__aarch64__)
     static int s_wfe = -1;
     if (s_wfe < 0) {
@@ -717,6 +808,36 @@ static void hs_defaults(void)
      *     engine's 3D register file; 2D blits on other subchannels cannot
      *     clobber its state. */
     hs_setenv("GCM_ENGINE_3D_SUBCH", "1", 0);
+    /* SPURS_PM_STALL    when guest flips stop for this many seconds, dump
+     *     every job-manager lane twice (spurs_policy.c). Costs nothing until
+     *     the counter stalls; a freeze then leaves its state in the log. */
+    hs_setenv("SPURS_PM_STALL", "8", 0);
+#ifdef __ANDROID__
+    /* The next five were measured on the tablet only (December 2026); on the
+     * Mac and Windows they stay off until a run there says what they cost.
+     *
+     * PS3_PPU_RAWST_COH  the lifted raw stores (stvx, st*brx, dcbz, stvlx/
+     *     stvrx) to a line an SPU has reserved lock and raise the
+     *     lost-reservation event, as every vm_write* store already does. */
+    hs_setenv("PS3_PPU_RAWST_COH", "1", 0);
+    /* SPU_LLAR_BACKOFF   an SPU re-reading an unchanged line with GETLLAR
+     *     (a poll) pauses after this many reads in a row instead of taking
+     *     the lock-line machinery again at full speed. */
+    hs_setenv("SPU_LLAR_BACKOFF", "64", 0);
+    /* SPU_LLAR_PARK      a poll that outlasts the backoff's spin phase sleeps
+     *     on the SPU's wait CV (woken by any write to the reserved line, at
+     *     most 1 ms) instead of sched_yield, which returns at once while a
+     *     core is idle and so kept every polling SPU thread on a core. */
+    hs_setenv("SPU_LLAR_PARK", "1", 0);
+    /* SPU_DMARING=1      each SPU keeps its last 32 transfers in its context
+     *     (five stores per DMA), printed when a job-manager lane halts or the
+     *     stall watchdog fires: a lane whose local store is found overwritten
+     *     mid-job (Android, chapter 1) then names the transfer that did it. */
+    hs_setenv("SPU_DMARING", "1", 0);
+    /* SPU_SPIN_WATCH=0   the stuck-GETLLAR report reads two thread-locals per
+     *     GETLLAR; in a dlopen'd library each is a __tlsdesc_dynamic call. */
+    hs_setenv("SPU_SPIN_WATCH", "0", 0);
+#endif
 #ifdef _WIN32
     /* GCM_ENGINE_RUNS  the FIFO walker takes a run of methods at once instead
      *     of word by word. A battle loads about 30,000 vertex constant blocks

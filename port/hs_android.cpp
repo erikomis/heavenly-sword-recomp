@@ -182,6 +182,37 @@ static void set_turbo(int enable)
 struct APerformanceHintManager;
 struct APerformanceHintSession;
 
+/* The guest's main PPU thread and the RSX FIFO thread, set as they start
+ * (hs_android_main_thread / hs_android_rsx_thread below). */
+static std::atomic<int> s_main_tid{0};
+static std::atomic<int> s_rsx_tid{0};
+
+/* HS_ADPF_CRIT=1: an ADPF session of the critical path only (the main PPU
+ * thread and the RSX thread) that reports what they actually ran, not the
+ * wall time between presents. With the default, every guest worker (up to 32
+ * threads, pollers included) is in the session and each frame reports its
+ * full duration, waits too, so below 30 fps it is always "late" and the
+ * system keeps raising clocks on all of them: heat. Measured with the thread
+ * CPU clocks, a wait no longer counts as work (PPSSPP does the same). Use it
+ * with HS_ADPF_TARGET_MS=33.3 for an honest 30 fps budget. */
+static bool adpf_crit()
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("HS_ADPF_CRIT"); on = (e && e[0] == '1') ? 1 : 0; }
+    return on == 1;
+}
+
+/* CPU time a thread of this process has run, from its per-thread clock
+ * (CPUCLOCK_SCHED | CPUCLOCK_PERTHREAD, as pthread_getcpuclockid builds it). */
+static int64_t tid_cpu_ns(int tid)
+{
+    if (tid <= 0) return -1;
+    const clockid_t c = (clockid_t)((~(unsigned)tid << 3) | 6u);
+    timespec ts;
+    if (clock_gettime(c, &ts) != 0) return -1;
+    return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
 namespace {
 
 constexpr int kMaxTids = 32;
@@ -269,6 +300,7 @@ void init_locked()
 extern "C" void ps3_android_adpf_register_thread(int32_t tid)
 {
     if (tid <= 0) return;
+    if (adpf_crit()) return;   /* the session takes s_main_tid/s_rsx_tid itself */
     std::lock_guard<std::mutex> lk(s_mu);
     if (s_down) return;
     for (int i = 0; i < s_ntids; i++)
@@ -287,6 +319,22 @@ extern "C" void hs_android_frame(int64_t target_ns, int64_t actual_ns)
     if (s_down) return;
     if (!s_tried) init_locked();
     if (!s_mgr) return;
+    if (adpf_crit()) {
+        /* The critical threads, and what the busier of them ran since the
+         * last frame. Until both have started there is no session. */
+        static int64_t last_cpu[2] = { -1, -1 };
+        const int tids[2] = { s_main_tid.load(), s_rsx_tid.load() };
+        if (tids[0] <= 0 || tids[1] <= 0) return;
+        int64_t busy = 0;
+        for (int i = 0; i < 2; i++) {
+            const int64_t c = tid_cpu_ns(tids[i]);
+            if (c >= 0 && last_cpu[i] >= 0 && c - last_cpu[i] > busy) busy = c - last_cpu[i];
+            last_cpu[i] = c;
+        }
+        if (busy <= 0) return;   /* the first frame: no delta yet */
+        actual_ns = busy;
+        if (!s_sess) { s_ntids = 2; s_tids[0] = tids[0]; s_tids[1] = tids[1]; }
+    }
     if (!s_sess) {
         prune_locked();
         if (s_ntids <= 0) return;
@@ -297,8 +345,9 @@ extern "C" void hs_android_frame(int64_t target_ns, int64_t actual_ns)
             return;
         }
         s_target_ns = target_ns;
-        fprintf(stderr, "[adpf] session: %d threads, target %.1f ms, setThreads %s\n",
-                s_ntids, target_ns / 1e6, s_api.setThreads ? "yes" : "no");
+        fprintf(stderr, "[adpf] session: %d threads, target %.1f ms, setThreads %s%s\n",
+                s_ntids, target_ns / 1e6, s_api.setThreads ? "yes" : "no",
+                adpf_crit() ? ", critical path only (CPU time)" : "");
     }
     if (target_ns != s_target_ns) {
         const int rc = s_api.updateTargetWorkDuration(s_sess, target_ns);
@@ -382,8 +431,6 @@ static int lifecycle_watch(void*, SDL_Event* ev)
  * HS_THREAD_PLACE=0 turns it off.
  * -----------------------------------------------------------------------*/
 static cpu_set_t s_fast_cpus, s_slow_cpus;
-static std::atomic<int> s_main_tid{0};
-static std::atomic<int> s_rsx_tid{0};
 
 extern "C" void hs_android_main_thread(void)
 {
@@ -395,6 +442,7 @@ extern "C" void hs_android_rsx_thread(void)
 {
     s_rsx_tid = (int)syscall(SYS_gettid);
     prctl(PR_SET_NAME, "rsx fifo", 0, 0, 0);
+    if (env_off("HS_TIMERSLACK_ALL")) prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
 }
 
 static bool place_init(void)
@@ -661,6 +709,16 @@ void hs_android_setup(int* argc, char*** argv)
      * (func_00CAE0E8 / func_00CAE13C): replaces hot Prime-X4 busy spins with
      * low-power hardware waits that wake on the cache-line write. */
     set_default("HS_JOBWAIT_WFE", "1");
+    /* Past 20 us the job wait sleeps on a watch of the counters' line instead
+     * of WFE (port/main.cpp hs_jobwait_park): n7park vs n7base on the tablet,
+     * the three wait functions (5.3% of all samples) left the profile, -3%
+     * CPU, same fps, worst 5 s window 18.8 vs 17.8. */
+    set_default("HS_JOBWAIT_PARK", "1");
+    /* The GPU is free to clock down: holding it at max (KGSL pwrctrl off)
+     * spends the SoC's shared thermal budget on a GPU idle most of the frame.
+     * n6tb: 26.0 fps (worst 5 s 23.3) on 3.7 cores vs ~20.7 on 4.2 with it
+     * held. HS_ADRENO_TURBO=1 holds it again. */
+    set_default("HS_ADRENO_TURBO", "0");
     /* No keyboard on a tablet: SDL controllers only. */
     set_default("PAD_NO_KEYBOARD", "1");
 
@@ -670,8 +728,12 @@ void hs_android_setup(int* argc, char*** argv)
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
 
     /* 1 us timer slack (Android's default is 50 us): the frame clock and the
-     * job waits sleep for short spans many times a frame. */
-    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
+     * job waits sleep for short spans many times a frame. Slack is per thread
+     * and inherited, so set here it reaches every thread and turns off timer
+     * coalescing for all of them. HS_TIMERSLACK_ALL=0 leaves the default 50 us
+     * on the rest and gives 1 us to the frame clock's thread only
+     * (hs_android_rsx_thread), the one that paces presents. */
+    if (!env_off("HS_TIMERSLACK_ALL")) prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
     set_turbo(1);
     place_start();
 #ifdef HS_PGO_GENERATE

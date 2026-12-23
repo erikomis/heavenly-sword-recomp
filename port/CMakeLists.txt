@@ -234,14 +234,16 @@ if(SPU_SOURCES)
     set_source_files_properties(${SPU_SOURCES} PROPERTIES
         INCLUDE_DIRECTORIES "${PS3RECOMP_DIR}/runtime/spu"
         COMPILE_DEFINITIONS SPU_USE_DISPATCH_MT)
+    # SPU_LS_NO_DIAG: no local-store debug probes (SPU_LS_WATCH & co.) in the
+    # lifted code; -DHS_SPU_LS_DIAG=ON brings them back. Each probe is a load
+    # and test of a weak global after every LS access -- on Android through
+    # the GOT, and reloaded after each store under -fno-strict-aliasing.
+    option(HS_SPU_LS_DIAG "Keep the SPU local-store probes in the lifted code" OFF)
+    if((MSVC OR ANDROID) AND NOT HS_SPU_LS_DIAG)
+        set_property(SOURCE ${SPU_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS SPU_LS_NO_DIAG)
+    endif()
     if(MSVC)
-        # SPU_LS_NO_DIAG: no local-store debug probes (SPU_LS_WATCH & co.) in the
-        # lifted code; -DHS_SPU_LS_DIAG=ON brings them back.
-        option(HS_SPU_LS_DIAG "Keep the SPU local-store probes in the lifted code" OFF)
         set_source_files_properties(${SPU_SOURCES} PROPERTIES COMPILE_OPTIONS "/O2")
-        if(NOT HS_SPU_LS_DIAG)
-            set_property(SOURCE ${SPU_SOURCES} APPEND PROPERTY COMPILE_DEFINITIONS SPU_LS_NO_DIAG)
-        endif()
     elseif(ANDROID)
         set_source_files_properties(${SPU_SOURCES} PROPERTIES
             COMPILE_OPTIONS "-O3;-fno-semantic-interposition;-fomit-frame-pointer")

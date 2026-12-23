@@ -91,8 +91,16 @@ fi
 #       chapter 1 fight (SPU_INTERP_STATS: entries 0x10EEC, 0x13C20).
 export LBP_JOBMOD_EXTRA_FUNCS_b2bca4270516="${LBP_JOBMOD_EXTRA_FUNCS_b2bca4270516:-0x10EE8,0x10EEC,0x13C00,0x13C20}"
 
+# --merge-chunks: each run of chunks from one call target to the next is one C
+# function, its branches gotos. Without it every branch target was a function
+# of its own, so a loop whose back edge crosses one (a `for` compiled as a jump
+# to its test) stored its promoted registers to the context and tail-called on
+# every turn. Every chunk is still registered for indirect entry.
+# HS_JOBMOD_MERGE=0 lifts one function per chunk.
+merge=()
+[ "${HS_JOBMOD_MERGE:-1}" != 0 ] && merge=(--merge-chunks)
 rm -rf "$dest"; mkdir -p "$dest"
 LBP_JOBMOD_EXTRA_FUNCS="${LBP_JOBMOD_EXTRA_FUNCS:+$LBP_JOBMOD_EXTRA_FUNCS,}$extra" \
 "$PY" "$kit/lift_jobmods.py" --engine-elf "$HS_EBOOT" --out "$dest" \
-      --register "$dest/jobmods_register.c" --symbol-prefix hs
+      --register "$dest/jobmods_register.c" --symbol-prefix hs "${merge[@]}"
 echo "lifted job modules -> $dest (re-run cmake so they are picked up)"

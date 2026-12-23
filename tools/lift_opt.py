@@ -172,7 +172,9 @@ static inline void vm_raw_st16_mm(const ppu_mm* m, uint64_t ea, const void* src)
     uint64_t lo, hi;
     memcpy(&lo, src, 8); memcpy(&hi, (const uint8_t*)src + 8, 8);
     uint64_t* p = (uint64_t*)(m->vb + (uint32_t)ea);
-    __atomic_store_n(p, lo, __ATOMIC_RELAXED); __atomic_store_n(p + 1, hi, __ATOMIC_RELAXED);
+    /* PPU_COH_ST (lifter preamble): a store to an SPU-reserved line locks and
+     * raises the lost-reservation event, like every vm_write*. */
+    PPU_COH_ST(ea, 16, { __atomic_store_n(p, lo, __ATOMIC_RELAXED); __atomic_store_n(p + 1, hi, __ATOMIC_RELAXED); });
 }
 '''
 

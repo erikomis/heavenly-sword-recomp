@@ -1,6 +1,8 @@
 package io.github.heavenlyswordrecomp;
 
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -37,6 +39,16 @@ public class HSActivity extends SDLActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (mLayout == null || mBrokenLibraries) return;
         Map<String, String> env = readEnv(new File(getFilesDir(), "env.txt"));
+        /* HS_SUSTAINED=1: sustained performance mode, where the device has it.
+         * The OEM then caps the clocks at a level it can hold indefinitely,
+         * trading the first minute's peak for no thermal swings (to test
+         * against a steady 30 fps at lower heat). */
+        if ("1".equals(env.get("HS_SUSTAINED"))) {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            boolean ok = pm != null && pm.isSustainedPerformanceModeSupported();
+            if (ok) getWindow().setSustainedPerformanceMode(true);
+            Log.i("HeavenlySword", "sustained performance mode " + (ok ? "on" : "not supported"));
+        }
         if ("0".equals(env.get("HS_TOUCH"))) return;
         touch = new TouchControls(this, number(env.get("HS_TOUCH_SCALE"), 1f, 0.5f, 2f),
                                   number(env.get("HS_TOUCH_OPACITY"), 0.8f, 0.1f, 1f));
