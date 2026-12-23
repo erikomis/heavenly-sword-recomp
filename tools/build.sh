@@ -41,6 +41,9 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 echo $$ > "$LOCK/pid"; echo "$OWNER" > "$LOCK/owner"
 trap 'rm -rf "$LOCK"' EXIT
+source "$here/build_slot.sh"
+hs_take_build_slot "mac build" || refuse "another port is building (shared build slot)"
+trap 'hs_release_build_slot; rm -rf "$LOCK"' EXIT
 
 # ninja -n stops at CMake's glob re-check when the manifest is build.ninja, so
 # regenerate first and count against a copy under another name.
