@@ -47,11 +47,12 @@ import json, sys
 j = json.load(open(sys.argv[1]))
 print(j["version"], j["platforms"]["darwin-aarch64"]["url"])' "$tmp/latest.json") ||
     fail "the release's latest.json is unreadable"
-case $url in
-    "$base/download/v$version/"*.app.tar.gz) ;;
-    *) fail "unexpected download address in latest.json: $url" ;;
-esac
-tgz=${url:t}
+# The address is built here from a version of digits and dots, never taken
+# from the file: latest.json's own url must be exactly that one.
+[[ $version =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || fail "unexpected version in latest.json: $version"
+tgz=heavenly-sword-recomp_${version}_aarch64.app.tar.gz
+[ "$url" = "$base/download/v$version/$tgz" ] || fail "unexpected download address in latest.json: $url"
+url=$base/download/v$version/$tgz
 
 say "downloading v$version"
 /usr/bin/curl -fL --proto '=https' --progress-bar "$url" -o "$tmp/$tgz" || fail "download failed: $url"
