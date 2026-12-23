@@ -101,6 +101,33 @@ elif [ -n "${PROBE_PERF:-}" ]; then
       adb shell rm -f /data/local/tmp/hs_perf.data ) &
     perfjob=$!
 fi
+# Heat next to fps: the tablet reaches ~105 C on its CPU cores within a
+# minute of play and throttles, so a frame rate means little without the
+# temperatures and clocks it was measured at. Every PROBE_THERMAL seconds
+# (default 5, 0 = off): the hottest CPU and GPU sensor, skin and battery
+# temperatures, the battery current/voltage the thermal HAL reports (ibat,
+# vbat: net battery flow, near zero on a charger at 100%, so not the
+# game's draw; sysfs current_now is not readable without root) and each
+# cpufreq policy's current clock in MHz. One adb call per sample. The
+# values come from the HAL's live block: the "Cached temperatures" block
+# above it holds whatever was last broadcast and can stay put for minutes.
+th_every=${PROBE_THERMAL:-5}
+if (( th_every > 0 )); then
+    echo "t,cpu_max_c,gpu_max_c,skin_c,batt_c,ibat_a,vbat_v,mhz_by_policy" > "$out/$label.thermal.csv"
+    ( t0=$SECONDS
+      while sleep $th_every && kill -0 $$ 2>/dev/null; do
+          s=$(adb shell 'dumpsys thermalservice | sed -n "/Current temperatures from HAL/,/Current cooling devices/p" | grep "Temperature{"; for p in /sys/devices/system/cpu/cpufreq/policy*; do echo "freq ${p##*policy} $(cat $p/scaling_cur_freq)"; done' 2>/dev/null | tr -d '\r') || continue
+          echo "$s" | awk -v t=$((SECONDS - t0)) '
+              /Temperature\{/ { v=$0; sub(/.*mValue=/, "", v); sub(/,.*/, "", v); n=$0; sub(/.*mName=/, "", n); sub(/,.*/, "", n)
+                  if (n ~ /^CPU/ && (cpu == "" || v+0 > cpu)) cpu = v+0
+                  else if (n ~ /^GPU/ && (gpu == "" || v+0 > gpu)) gpu = v+0
+                  else if (n == "skin") skin = v; else if (n == "battery") bat = v
+                  else if (n == "ibat") ib = v; else if (n == "vbat") vb = v }
+              /^freq / { f = f (f == "" ? "" : "/") int($3 / 1000) }
+              END { if (cpu != "") printf "%d,%s,%s,%s,%s,%s,%s,%s\n", t, cpu, gpu, skin, bat, ib, vb, f }'
+      done >> "$out/$label.thermal.csv" ) &
+    thjob=$!
+fi
 top_at=(${=PROBE_TOP:-})
 : > "$out/$label.top"
 t=0; win_ok=0
@@ -132,6 +159,7 @@ while (( t < secs )); do
         fi
     fi
 done
+[ -n "${thjob:-}" ] && { kill $thjob 2>/dev/null; wait $thjob 2>/dev/null; }
 if [ -n "${perfjob:-}" ]; then
     wait $perfjob 2>/dev/null
     if [ -s "$out/$label.perf.data" ]; then

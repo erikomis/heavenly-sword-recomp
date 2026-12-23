@@ -77,6 +77,9 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 echo $$ > "$LOCK/pid"; echo "$OWNER (android)" > "$LOCK/owner"
 trap 'rm -rf "$LOCK"' EXIT
+source "$here/../build_slot.sh"
+hs_take_build_slot "android build" || refuse "another port is building (shared build slot)"
+trap 'hs_release_build_slot; rm -rf "$LOCK"' EXIT
 
 # The PPU lift is compiled from an optimised copy (tools/lift_opt.py) unless
 # HS_LIFT_OPT=0. On the tablet's chapter 1 fight this measured 19.03 and
