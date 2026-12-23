@@ -16,6 +16,13 @@ at 59.7–59.8 fps mean in clean courtyard probes on Apple silicon (menus and
 videos stay at the game's 30). The [app](#the-app) (latest release: v0.1.4)
 or [a terminal](#building-from-source) rebuilds the game from your own disc.
 
+| Platform | State | How to get it |
+| --- | --- | --- |
+| **macOS** (Apple silicon) | ✅ the main platform: prologue and chapter 1, a sustained 60 fps in the heaviest fight | [the app](#on-macos), installed with one Terminal line |
+| **Windows** (x86_64) | 🧪 experimental: plays, 23–28 fps in the prologue battle at 1440p | [built from source](#on-windows-experimental) (Vulkan, or D3D12) |
+| **Android** (arm64) | 🚧 in progress: boots, plays the prologue and chapter 1; 21–22 fps in chapter 1's fight at 720p on a Snapdragon 8s Gen 4 tablet, aiming for a steady 30 | [an APK built on your Mac](#on-android-in-progress) from your own disc |
+| **Linux** | ⏳ planned | |
+
 | | |
 | --- | --- |
 | [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Main menu: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>The main menu | [<img src="docs/screenshots/02-attract-video.png" width="420" alt="The menu's attract video">](docs/screenshots/02-attract-video.png)<br>The menu's attract video (Bink) |
@@ -71,8 +78,12 @@ Details and next steps in [ROADMAP.md](ROADMAP.md).
 
 ## Download and play
 
-You need an Apple-silicon Mac and your own **Heavenly Sword disc** (the US
-release `BCUS98132`), as a disc image (`.iso`) or a folder holding `PS3_GAME`.
+On every platform you need your own **Heavenly Sword disc** (the US release
+`BCUS98132`), as a disc image (`.iso`) or a folder holding `PS3_GAME`.
+
+### On macOS
+
+You need an Apple-silicon Mac.
 
 1. Paste this in Terminal. It installs the latest release's app in
    Applications and opens it, with no "could not verify" warning:
@@ -104,16 +115,48 @@ release `BCUS98132`), as a disc image (`.iso`) or a folder holding `PS3_GAME`.
    is read from RPCS3's public source on your Mac, only to decrypt your disc.
 3. **Play**.
 
-**On Windows** (experimental): build from source with
-[docs/WINDOWS.md](docs/WINDOWS.md) (`tools/windows/setup_deps.ps1`, then
-`tools/windows/build.ps1`), then play with `tools/windows/run.ps1` or the
-app's Play button. Installing from the app is macOS only for now.
+### On Windows (experimental)
 
-**On Android** (in progress, not yet at 30 fps): the app's Android card
-builds an APK on your Mac from the game you installed there, and installs
-it on a tablet connected by USB. The APK carries your own copy, so it is
-never published. How it works and where it stands:
+A native x86_64 build drawn with Vulkan (D3D12 selectable). It plays, but
+big battles at 1440p run at 23–28 fps, not yet a steady 30. There is no
+installer yet: it is built from source, all of it in
+[docs/WINDOWS.md](docs/WINDOWS.md). In short, from an *x64 Native Tools
+Command Prompt for VS 2022* with LLVM (`clang-cl`), CMake, Ninja, Python
+3.10+ and the Vulkan SDK:
+
+```powershell
+.\tools\windows\setup_deps.ps1        # checks the prerequisites
+python tools\windows\lift_spu.py       # the SPU code, once
+.\tools\windows\build.ps1 -AllowFull  # the game
+.\tools\windows\run.ps1 -Fullscreen -ResScale 2
+```
+
+The app (`launcher/`) also builds on Windows and starts the game from its
+Play button; installing and recompiling from its window are macOS only for
+now.
+
+### On Android (in progress)
+
+A native arm64 build drawn with Vulkan, tested on a Lenovo Idea Tab Pro
+(Snapdragon 8s Gen 4, Adreno 825). It boots, plays the prologue and reaches
+chapter 1's fight, with on-screen touch controls or a pad; that fight runs
+at 21–22 fps at 720p, and the tablet runs hot. The goal is a steady 30.
+
+The APK is made on your Mac from the game you installed there (above), so
+it carries your own copy and is never published:
+
+1. Install the game on the Mac first.
+2. In the app, the **Android (experimental)** card has a button for each
+   step: build the APK (it first downloads the Android toolchain, pinned
+   and checked, no Homebrew, once you accept the SDK licence), install it
+   on the tablet connected by USB (USB debugging on), copy your game onto
+   it, and copy your saves. From a terminal: `tools/android_apk.sh build`, then `install`,
+   then `push-game` (and `push-saves` to take your Mac saves along).
+
+How it works, what was measured and what is next:
 [docs/ANDROID.md](docs/ANDROID.md).
+
+### RecompLauncher
 
 From [RecompLauncher](https://recomplauncher.com) the same steps run without
 the app's window once the game is listed there: each release carries
@@ -190,7 +233,9 @@ What is being worked on now (details in [ROADMAP.md](ROADMAP.md)):
 
 ## Building from source
 
-The app does all of this for you; by hand, from a terminal:
+The app does all of this for you on macOS; by hand, from a terminal, below.
+Windows builds from source as [above](#on-windows-experimental), and the
+Android APK starts from this macOS build ([above](#on-android-in-progress)).
 
 ### What you need
 

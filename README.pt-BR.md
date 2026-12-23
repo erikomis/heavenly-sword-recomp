@@ -17,6 +17,13 @@ menus e os vídeos ficam nos 30 do próprio jogo). O [app](#o-app) (última
 release: v0.1.4) ou [um terminal](#compilando-a-partir-do-código) recompila o
 jogo a partir do seu próprio disco.
 
+| Plataforma | Estado | Como conseguir |
+| --- | --- | --- |
+| **macOS** (Apple silicon) | ✅ a plataforma principal: prólogo e capítulo 1, 60 fps sustentados na luta mais pesada | [o app](#no-macos), instalado com uma linha no Terminal |
+| **Windows** (x86_64) | 🧪 experimental: roda, 23–28 fps na batalha do prólogo em 1440p | [compilado a partir do código](#no-windows-experimental) (Vulkan, ou D3D12) |
+| **Android** (arm64) | 🚧 em andamento: inicia, joga o prólogo e o capítulo 1; 21–22 fps na luta do capítulo 1 em 720p num tablet Snapdragon 8s Gen 4, buscando 30 estáveis | [um APK gerado no seu Mac](#no-android-em-andamento) a partir do seu próprio disco |
+| **Linux** | ⏳ planejado | |
+
 | | |
 | --- | --- |
 | [<img src="docs/screenshots/01-main-menu.png" width="420" alt="Menu principal: Start New Game, Subtitles">](docs/screenshots/01-main-menu.png)<br>O menu principal | [<img src="docs/screenshots/02-attract-video.png" width="420" alt="O vídeo de apresentação do menu">](docs/screenshots/02-attract-video.png)<br>O vídeo de apresentação do menu (Bink) |
@@ -72,9 +79,13 @@ Detalhes e próximos passos no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md).
 
 ## Baixar e jogar
 
-Você precisa de um Mac com Apple silicon e do seu próprio **disco de Heavenly
+Em qualquer plataforma você precisa do seu próprio **disco de Heavenly
 Sword** (a versão americana `BCUS98132`), como imagem de disco (`.iso`) ou
 uma pasta que tenha `PS3_GAME`.
+
+### No macOS
+
+Você precisa de um Mac com Apple silicon.
 
 1. Cole isto no Terminal. O comando instala o app da última release em
    Aplicativos e o abre, sem o aviso de "não pôde verificar":
@@ -108,15 +119,49 @@ uma pasta que tenha `PS3_GAME`.
    para descriptografar o seu disco.
 3. **Jogar**.
 
-**No Windows** (experimental): compile a partir do código seguindo o
-[docs/WINDOWS.md](docs/WINDOWS.md) (`tools/windows/setup_deps.ps1`, depois
-`tools/windows/build.ps1`) e jogue com `tools/windows/run.ps1` ou com o
-botão Jogar do app. Instalar pelo app ainda é só no macOS.
+### No Windows (experimental)
 
-**No Android** (em andamento, ainda abaixo de 30 fps): o cartão Android do
-app gera um APK no seu Mac a partir do jogo instalado nele e instala num
-tablet ligado por USB. O APK leva a sua própria cópia, por isso nunca é
-publicado. Como funciona e onde está: [docs/ANDROID.md](docs/ANDROID.md).
+Um build nativo x86_64 desenhado com Vulkan (D3D12 como opção). Ele roda,
+mas as batalhas grandes em 1440p ficam em 23–28 fps, ainda não são 30
+estáveis. Ainda não há instalador: ele é compilado a partir do código, com
+tudo explicado no [docs/WINDOWS.md](docs/WINDOWS.md). Em resumo, num *x64
+Native Tools Command Prompt for VS 2022* com LLVM (`clang-cl`), CMake,
+Ninja, Python 3.10+ e o Vulkan SDK:
+
+```powershell
+.\tools\windows\setup_deps.ps1        # confere os pré-requisitos
+python tools\windows\lift_spu.py       # o código das SPUs, uma vez
+.\tools\windows\build.ps1 -AllowFull  # o jogo
+.\tools\windows\run.ps1 -Fullscreen -ResScale 2
+```
+
+O app (`launcher/`) também compila no Windows e abre o jogo pelo botão
+Jogar; instalar e recompilar pela janela dele ainda é só no macOS.
+
+### No Android (em andamento)
+
+Um build nativo arm64 desenhado com Vulkan, testado num Lenovo Idea Tab Pro
+(Snapdragon 8s Gen 4, Adreno 825). Ele inicia, joga o prólogo e chega à
+luta do capítulo 1, com controles de toque na tela ou um controle físico;
+essa luta roda a 21–22 fps em 720p, e o tablet esquenta muito. A meta é 30
+estáveis.
+
+O APK é gerado no seu Mac a partir do jogo instalado nele (acima), por isso
+leva a sua própria cópia e nunca é publicado:
+
+1. Instale o jogo no Mac primeiro.
+2. No app, o cartão **Android (experimental)** tem um botão para cada
+   passo: gerar o APK (antes ele baixa as ferramentas do Android, com
+   versões fixas e conferidas, sem Homebrew, depois que você aceita a
+   licença do SDK), instalar no tablet ligado por USB (com a depuração USB
+   ligada), copiar o seu jogo para ele e copiar os seus saves. Pelo
+   terminal: `tools/android_apk.sh build`, depois `install`, depois
+   `push-game` (e `push-saves` para levar os saves do Mac).
+
+Como funciona, o que foi medido e o que vem a seguir:
+[docs/ANDROID.md](docs/ANDROID.md).
+
+### RecompLauncher
 
 Pelo [RecompLauncher](https://recomplauncher.com), os mesmos passos rodam sem
 a janela do app assim que o jogo estiver listado lá: cada release traz o
@@ -196,7 +241,9 @@ O que está sendo feito agora (detalhes no [ROADMAP.pt-BR.md](ROADMAP.pt-BR.md))
 
 ## Compilando a partir do código
 
-O app faz tudo isso por você; à mão, num terminal:
+No macOS o app faz tudo isso por você; à mão, num terminal, abaixo. O
+Windows é compilado a partir do código como [acima](#no-windows-experimental),
+e o APK do Android parte deste build do macOS ([acima](#no-android-em-andamento)).
 
 ### O que você precisa
 
