@@ -13,7 +13,11 @@
 HS_SLOT=/Users/Shared/r1sweep/slot.lock
 hs_take_build_slot() {   # <what>; returns 1 (refuse) while another port holds it
     [ "${HS_BUILD_SLOT:-1}" = 0 ] && return 0
-    [ -d "${HS_SLOT:h}" ] || return 0
+    # Only a real directory this account owns, writable by nobody else.
+    local sd=${HS_SLOT:h} sdo sdp
+    [[ -d $sd && ! -L $sd ]] || return 0
+    sdo=$(stat -f %Su "$sd") && sdp=$(stat -f %Lp "$sd") &&
+        [ "$sdo" = "$(id -un)" ] && (( (8#$sdp & 8#022) == 0 )) || return 0
     # A slot this port left behind (its build was killed): its pid is gone.
     local o; o=$(cat "$HS_SLOT/owner" 2>/dev/null)
     if [[ $o == HeavenlySword* && $o == *" pid "* ]] && ! kill -0 "${o##* pid }" 2>/dev/null; then

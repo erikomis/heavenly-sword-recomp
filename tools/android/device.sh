@@ -11,6 +11,32 @@ hs_adb_serial() {
     local s=(${(f)"$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1}')"})
     (( ${#s} == 1 )) && print -r -- $s[1]
 }
+# Tablet priority tiers (/Users/Shared/r1android/device-priority.txt, set by
+# the owner): lines "<tier> <tag regex>...", the tag being the first word of a
+# port's want/owner line; lower tier goes first, unlisted is 9.
+prio_tier() {   # <tag> -> its tier
+    awk -v t="$1" '$1 ~ /^[0-9]+$/ { for (i = 2; i <= NF; i++) if (t ~ ("^" $i "$")) { print $1; found = 1; exit } }
+                   END { if (!found) print 9 }' /Users/Shared/r1android/device-priority.txt 2>/dev/null || print 9
+}
+prio_better_waiting() {   # <tag>: true while a want under 6 min old has a better tier
+    local my=$(prio_tier "$1") f tag mt now=$(date +%s)
+    for f in /Users/Shared/r1android/device-${HS_ANDROID_SERIAL:-*}*want*(N.); do
+        mt=$(stat -f %m "$f" 2>/dev/null) || continue
+        (( now - mt < 360 )) || continue
+        tag=$(awk '{ print $1; exit }' "$f")
+        [ -n "$tag" ] && (( $(prio_tier "$tag") < my )) && return 0
+    done
+    return 1
+}
+
+# Replace a want file by rename (never writing through an existing name, so a
+# symlink or a file put there is replaced, not followed).
+hs_write_want() {   # <file> <line>
+    [ -d "$1" ] && return 1
+    local t; t=$(mktemp "${1:h}/.want.XXXXXX") || return 1
+    print -r -- "$2" > "$t" && chmod 644 "$t" && mv -f "$t" "$1" || rm -f "$t"
+}
+
 hs_device_lock() {   # <what>
     local what=$1 max=${HS_DEVICE_LOCK_WAIT:-600} waited=0 owner pid
     # A script started by one that holds the lock (HS_DEVICE_LOCK_HELD) runs
@@ -37,6 +63,12 @@ hs_device_lock() {   # <what>
     done
     HS_DEVICE_LOCK=/Users/Shared/r1android/device-$serial.lock
     mkdir -p /Users/Shared/r1android 2>/dev/null
+    # The lock, queue and tier files live there: use it only as a real
+    # directory this account owns and nobody else can write to.
+    local sd=/Users/Shared/r1android sdo sdp
+    [[ -d $sd && ! -L $sd ]] && sdo=$(stat -f %Su $sd) && sdp=$(stat -f %Lp $sd) &&
+        [ "$sdo" = "$(id -un)" ] && (( (8#$sdp & 8#022) == 0 )) ||
+        { print -u2 "device: $sd is not a private directory of $(id -un); not using it"; return 1; }
     # The queue between ports: a waiting port keeps <lock>.want fresh with its
     # owner line, and a port about to take the lock first waits while another
     # port's .want is under 6 min old (and its pid alive). Back-to-back runs
@@ -54,12 +86,12 @@ hs_device_lock() {   # <what>
     # 2026-12-23): the games closest to a steady 30 fps get the tablet first.
     # Never take it while a fresh want of a better tier exists, even with the
     # lock free; a want of a worse tier is not deferred to.
-    if [ -r /Users/Shared/r1android/prio.zsh ]; then
-        source /Users/Shared/r1android/prio.zsh && prio=1 && my_tier=$(prio_tier heavenly-sword)
-    fi
+    # The tier list is read as data only: /Users/Shared is writable by every
+    # account on the Mac, so nothing from it is ever sourced or run here.
+    [ -f /Users/Shared/r1android/device-priority.txt ] && prio=1 && my_tier=$(prio_tier heavenly-sword)
     while true; do
         if (( prio )) && prio_better_waiting heavenly-sword; then
-            [[ -L $want ]] || print -r -- "$me_tag$(date '+%Y-%m-%d %H:%M:%S')" > "$want"
+            hs_write_want "$want" "$me_tag$(date '+%Y-%m-%d %H:%M:%S')"
             (( waited >= max )) && { print -u2 "device: a better-tier port waited for ${max} s"; return 1; }
             (( waited % 300 == 0 )) && print -u2 "device: a better-tier port is waiting for the tablet; deferring"
             sleep 10; (( waited += 10 )); free_for=0; continue
@@ -90,7 +122,7 @@ hs_device_lock() {   # <what>
             print -u2 "device: the lock has been free for ${free_for} s with everyone deferring; taking it"
         fi
         mkdir "$HS_DEVICE_LOCK" 2>/dev/null && break
-        [[ -L $want ]] || print -r -- "$me_tag$(date '+%Y-%m-%d %H:%M:%S')" > "$want"
+        hs_write_want "$want" "$me_tag$(date '+%Y-%m-%d %H:%M:%S')"
         owner=$(cat "$HS_DEVICE_LOCK/owner" 2>/dev/null)
         pid=$(print -r -- "$owner" | grep -o 'pid [0-9]*' | tail -1 | cut -d' ' -f2)
         # Stale only when its pid is gone AND the owner file is over 15 min
