@@ -5482,10 +5482,22 @@ index 138bc347..082848d5 100644
      memcpy(vm_base + 0x100, "TEST00000", 10);
      assert(cellGameDataCheck(3, (void*)0x100, (void*)0x200) == CELL_GAME_RET_NONE);
 diff --git a/libs/video/cellGcmSys.c b/libs/video/cellGcmSys.c
-index 4929d89c..f47e5bc5 100644
+index 4929d89c..1f5f34bf 100644
 --- a/libs/video/cellGcmSys.c
 +++ b/libs/video/cellGcmSys.c
-@@ -786,6 +786,39 @@ void cellGcmSetWaitFlip(void)
+@@ -651,6 +651,11 @@ s32 cellGcmInit(u32 cmdSize, u32 ioSize, u32 ioAddress)
+       void gcm_forget_spu_blocks(void);
+       gcm_forget_spu_blocks();
+       g_spu_put_hook = gcm_note_spu_put; }
++    /* GCM_SPU_PUT_PARK_LAST: an SPU fill of a parked hole stores the park last. */
++    { extern int (*g_spu_put_order_hook)(u32 ea, u32 size, const u8* src, u32* offs, int max);
++      int gcm_spu_put_park_last(void);
++      int gcm_spu_put_order(u32 ea, u32 size, const u8* src, u32* offs, int max);
++      g_spu_put_order_hook = gcm_spu_put_park_last() ? gcm_spu_put_order : 0; }
+ 
+     s_gcm_initialized = 1;
+     return CELL_OK;
+@@ -786,6 +791,39 @@ void cellGcmSetWaitFlip(void)
  #ifdef _WIN32
      __declspec(dllimport) void __stdcall Sleep(unsigned long);
  #endif  /* elsewhere: runtime/platform/win32_compat.h */
@@ -5525,7 +5537,7 @@ index 4929d89c..f47e5bc5 100644
      for (int i = 0; i < 64 && s_flip_status == CELL_GCM_FLIP_STATUS_WAITING; i++) {
          if (s_flip_pacing != 0) gcm_flip_adaptive_poll();
          Sleep(1);
-@@ -1750,7 +1783,20 @@ int cellGcm_take_flip_pending_synced(void)
+@@ -1750,7 +1788,20 @@ int cellGcm_take_flip_pending_synced(void)
   * instead starved wrap recycles and wedged the backend -- don't.) */
  #define GCM_REF_QLEN 4096
  static u32 s_ref_q[GCM_REF_QLEN];
@@ -5547,7 +5559,77 @@ index 4929d89c..f47e5bc5 100644
  
  /* A JUMP/CALL whose target has no IO mapping must not be taken. Taking one
   * teleports the walker into unmapped space, where it can never reach `put`
-@@ -2016,14 +2062,17 @@ static void gcm_ref_push_at(u32 v, u32 getoff)
+@@ -1823,6 +1874,69 @@ static u32 gcm_ea2io_range(u32 ea, u32* room)
+     return 0xFFFFFFFFu;
+ }
+ 
++/* ---- An SPU fills a command-buffer hole the RSX is parked in ---------------
++ *
++ * From the inFAMOUS 2 port (ps3recomp infamous-work f29c0976). A title that
++ * builds draws on the SPUs reserves a hole in a command block, writes a
++ * self-JUMP park where it starts, and an SPU later fills the hole with ONE
++ * PUT whose first word replaces the park. On a PS3 that DMA lands in whole
++ * 128-byte lines. Our PUT is an ascending copy the SPU thread can be
++ * preempted inside, so the walker could see the park replaced while the
++ * words behind it still held the previous lap's contents, decode them
++ * (inline writes, label releases, a CALL to unmapped IO), resync to put and
++ * lose the fills' label releases: the SPUs then wait forever (Heavenly
++ * Sword's Android logs have seven "FIFO JUMP/CALL to unmapped IO" runs).
++ *
++ * GCM_SPU_PUT_PARK_LAST (default 1; 0 = the old copy and walker):
++ *  - a PUT into an IO page the walker has decoded commands in, over a word
++ *    that is a self-JUMP of its own IO address, stores every other word
++ *    first and the park word(s) last, highest first, each after a release
++ *    fence (spu_dma.h). The MFC promises no order inside one transfer, so a
++ *    PS3 could produce this order too.
++ *  - the walker reads each word with acquire, fences when it leaves a park
++ *    through its patch, and after a satisfied semaphore ACQUIRE. */
++int gcm_spu_put_park_last(void)
++{
++    static int on = -1;
++    if (__builtin_expect(on < 0, 0)) { const char* e = getenv("GCM_SPU_PUT_PARK_LAST"); on = !(e && *e == '0'); }
++    return on;
++}
++/* 1 MB IO pages the walker has decoded a command in. Only PUTs into those are
++ * looked at, so image and light-buffer PUTs pay one byte load. */
++static unsigned char s_cmd_pages[512];
++static u32 s_cmd_page_last = 0xFFFFFFFFu;               /* walker thread only */
++static inline void gcm_cmd_page_mark(u32 io)
++{
++    const u32 pg = (io >> 20) & 511u;
++    if (pg != s_cmd_page_last) { s_cmd_page_last = pg; __atomic_store_n(&s_cmd_pages[pg], 1, __ATOMIC_RELAXED); }
++}
++
++/* g_spu_put_order_hook (runtime/spu/spu_dma.h): before an SPU PUT of `size`
++ * bytes from `src` to `ea` is copied, the offsets of the words to store last;
++ * returns how many (<= max). */
++int gcm_spu_put_order(u32 ea, u32 size, const u8* src, u32* offs, int max)
++{
++    (void)src;
++    if (size < 8 || size > 0x4000u) return 0;
++    u32 room = 0;
++    const u32 io = gcm_ea2io_range(ea, &room);
++    if (io == 0xFFFFFFFFu || size > room) return 0;
++    if (!__atomic_load_n(&s_cmd_pages[(io >> 20) & 511u], __ATOMIC_RELAXED) &&
++        !__atomic_load_n(&s_cmd_pages[((io + size - 1u) >> 20) & 511u], __ATOMIC_RELAXED)) return 0;
++    int n = 0;
++    for (u32 o = (0u - ea) & 3u; o + 4u <= size && n < max; o += 4u) {
++        u32 t;
++        if (gcm_fifo_jump_target(vm_read32(ea + o), &t) && t == io + o) offs[n++] = o;
++    }
++    if (n) {
++        static int k = 0;
++        if (PS3_LOG_FIRST(k, 4))
++            fprintf(stderr, "[cellGcmSys] SPU PUT ea=0x%08X size=0x%X lands on a park at io 0x%08X: "
++                    "park stored last (GCM_SPU_PUT_PARK_LAST)\n", ea, size, io + offs[0]);
++    }
++    return n;
++}
++
+ void gcm_forget_spu_blocks(void)
+ {
+     memset(s_spu_blk, 0, sizeof s_spu_blk);
+@@ -2016,14 +2130,17 @@ static void gcm_ref_push_at(u32 v, u32 getoff)
  {
      { static int _d = -1; if (_d < 0) _d = getenv("GCM_REFLOG") ? 1 : 0;
        if (_d) fprintf(stderr, "[refq] drained fence 0x%X at getoff=%08X\n", v, getoff); }
@@ -5569,7 +5651,7 @@ index 4929d89c..f47e5bc5 100644
  }
  
  /* Global fence-publication counter: lets the lwmutex convoy trace correlate a
-@@ -2044,7 +2093,7 @@ unsigned long long ps3_qpc_us(void)
+@@ -2044,7 +2161,7 @@ unsigned long long ps3_qpc_us(void)
  static void gcm_ref_publish_one(void)
  {
      u32 h = s_ref_qhead;
@@ -5578,7 +5660,7 @@ index 4929d89c..f47e5bc5 100644
      vm_write32(GCM_CONTROL_GUEST_ADDR + 8, s_ref_q[h % GCM_REF_QLEN]);
      /* stderr, deliberately: [DRAIN] uses printf and stdout is block-buffered
       * when redirected, so its interleaving with an stderr probe is not a
-@@ -2053,7 +2102,7 @@ static void gcm_ref_publish_one(void)
+@@ -2053,7 +2170,7 @@ static void gcm_ref_publish_one(void)
        if (_rd) { static unsigned long _n = 0; if (++_n <= 24)
          fprintf(stderr, "[refpub] t=%lluus #%lu wrote 0x%08X -> readback 0x%08X\n", ps3_qpc_us(), _n,
                  s_ref_q[h % GCM_REF_QLEN], vm_read32(GCM_CONTROL_GUEST_ADDR + 8)); } }
@@ -5587,7 +5669,7 @@ index 4929d89c..f47e5bc5 100644
      g_gcm_ref_pub_count++;
  }
  
-@@ -2144,8 +2193,6 @@ void cellGcm_fifo_kick_wait(unsigned ms)
+@@ -2144,8 +2261,6 @@ void cellGcm_fifo_kick_wait(unsigned ms)
   * multi-threaded; the SPSC queue head raced and publication order broke --
   * boot froze with all threads parked on fences that were never published in
   * order). TryAcquire: a contended poll just reads the current ref. */
@@ -5596,7 +5678,7 @@ index 4929d89c..f47e5bc5 100644
  void cellGcm_ref_on_poll(void)
  {
      /* Pace: leave each published value observable for >= ~200us of spins
-@@ -2162,7 +2209,7 @@ void cellGcm_ref_on_poll(void)
+@@ -2162,7 +2277,7 @@ void cellGcm_ref_on_poll(void)
      if (now.QuadPart - s_last_pub >= min_gap) {
          gcm_ref_publish_one();
          s_last_pub = now.QuadPart;
@@ -5605,7 +5687,7 @@ index 4929d89c..f47e5bc5 100644
      }
      ReleaseSRWLockExclusive(&s_ref_pub_lock);
      if (dry && s_gcm_kick_ev)
-@@ -2294,6 +2341,11 @@ static void wprof_note_walker(void) {}
+@@ -2294,6 +2409,11 @@ static void wprof_note_walker(void) {}
  /* Host thread that last walked the FIFO, for PS3_SAMPLE_DRAIN. */
  volatile unsigned long g_gcm_drain_tid;
  
@@ -5617,7 +5699,7 @@ index 4929d89c..f47e5bc5 100644
  void cellGcm_rsx_process_fifo(void)
  {
      wprof_note_walker();
-@@ -2302,8 +2354,22 @@ void cellGcm_rsx_process_fifo(void)
+@@ -2302,8 +2422,22 @@ void cellGcm_rsx_process_fifo(void)
      AcquireSRWLockExclusive(&s_gcm_fifo_lock);
      gcm_report_clock* rc = gcm_report_clock_get();
      if (rc->scale < 1.0) gcm_report_clock_drain_begin(rc, get_timestamp_ns());
@@ -5640,7 +5722,7 @@ index 4929d89c..f47e5bc5 100644
      ReleaseSRWLockExclusive(&s_gcm_fifo_lock);
      if (ft_t0) {
          const uint64_t t1 = ps3_ft_now();
-@@ -2336,6 +2402,20 @@ static int gcm_get_eq_put(void)
+@@ -2336,6 +2470,20 @@ static int gcm_get_eq_put(void)
      return eq;
  }
  
@@ -5661,7 +5743,7 @@ index 4929d89c..f47e5bc5 100644
  /* Any per-word FIFO switch set, or a mirrored draw engine on. Read once per
   * drain: the walker hands every data word through these checks, a million a
   * second in God of War HD gameplay, and it used to test each switch on its
-@@ -2346,7 +2426,7 @@ static int gcm_word_diag(void)
+@@ -2346,7 +2494,7 @@ static int gcm_word_diag(void)
      if (on < 0)
          on = (getenv("GCM_SUBCH7") || getenv("GCM_OBJDBG") || getenv("GCM_SUBCH_GATE") || getenv("GCM_WORD_STATS") ||
                getenv("GCM_VAL_WATCH") || getenv("GCM_METHOD_HIST") || getenv("RSX_LIVE_FEED_DBG") ||
@@ -5670,7 +5752,7 @@ index 4929d89c..f47e5bc5 100644
      return on;
  }
  
-@@ -2373,6 +2453,11 @@ static void gcm_3d_method(rsx_state* st, u32 m, u32 v, int legacy_state_live, u3
+@@ -2373,6 +2521,11 @@ static void gcm_3d_method(rsx_state* st, u32 m, u32 v, int legacy_state_live, u3
       * publication (gcm_ref_publish below) instead of letting a
       * later fence in the same batch overwrite it. */
      if (m == 0x50) gcm_ref_push_at(g_rsx_last_reference, s_fifo_getoff);
@@ -5682,7 +5764,7 @@ index 4929d89c..f47e5bc5 100644
      /* NV4097_GET_REPORT: (type << 24) | offset into the report
       * area. Sample counts are not measured, so a ZPASS query
       * reports "visible" -- the conservative answer; reading 0
-@@ -2472,6 +2557,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2472,6 +2625,9 @@ static void gcm_rsx_process_fifo_unlocked(void)
      if (!s_gcm_context_ea && !s_gcm_syscall_mode) return;
      if (!s_inited) { rsx_state_init(&s_state); s_inited = 1; }
      const int wdiag = gcm_word_diag();
@@ -5692,7 +5774,52 @@ index 4929d89c..f47e5bc5 100644
      /* rsx_state feeds only the legacy vtable backend. With the draw engine
       * up and no vtable registered, the state it builds is never read, and the
       * only methods worth handing it are the ones with effects outside it
-@@ -2862,6 +2950,17 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2581,6 +2737,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
+      * short of `put` every tick is the signature of a FIFO that can never
+      * catch up, and the reason is the whole diagnosis. */
+     const char* why = "caught-up";
++    const int park_last = gcm_spu_put_park_last();   /* GCM_SPU_PUT_PARK_LAST */
+     while (s_fifo_getoff != put && budget-- > 0) {
+         u32 ea = gcm_io2ea(s_fifo_getoff);
+         if (!ea) {
+@@ -2608,7 +2765,14 @@ static void gcm_rsx_process_fifo_unlocked(void)
+             why = "no-io-mapping";
+             break;
+         }
+-        u32 w = vm_read32(ea);
++        /* GCM_SPU_PUT_PARK_LAST: acquire, so the words after this one are not
++         * read older than it (an SPU fill stores its park word last). */
++        u32 w;
++        if (park_last) {
++            uint32_t raw = __atomic_load_n((const uint32_t*)(vm_base + ea), __ATOMIC_ACQUIRE);
++            w = __builtin_bswap32(raw);
++            gcm_cmd_page_mark(s_fifo_getoff);
++        } else w = vm_read32(ea);
+         /* Only remember offsets BELOW put -- those are positions in the
+          * ring the title is writing. A park in another region is where the
+          * walker gave up, not how far it got through the ring. */
+@@ -2675,8 +2839,12 @@ static void gcm_rsx_process_fifo_unlocked(void)
+          * commands the title was about to link in. */
+         u32 jump_tgt = 0;
+         const int is_jump = gcm_fifo_jump_target(w, &jump_tgt);
+-        if (park_off && (s_fifo_getoff != park_off || !is_jump || jump_tgt != park_off))
++        if (park_off && (s_fifo_getoff != park_off || !is_jump || jump_tgt != park_off)) {
++            /* Patched: what the writer stored before the patch must be read
++             * after it (arm64 reorders loads). */
++            if (park_last && s_fifo_getoff == park_off) atomic_thread_fence(memory_order_acquire);
+             park_off = 0;
++        }
+ 
+         if ((w & 0xFFFF0000u) == 0xFEAD0000u) {
+             /* lv1 driver flip: statically-linked libgcm cellGcmSetFlip writes
+@@ -2858,10 +3026,24 @@ static void gcm_rsx_process_fifo_unlocked(void)
+                       if (recdbg && PS3_LOG_FIRST(sn, 12))
+                         fprintf(stderr, "[SEMA] m=0x%02X v=0x%08X off=0x%X\n", m, v, s_sema_offset); }
+                     /* PS3_FTRACE: an acquire this walker sat on is satisfied now. */
++                    /* Satisfied: what the label's writer stored before it must
++                     * not be read older than the label (GCM_SPU_PUT_PARK_LAST). */
++                    if (park_last && m == 0x68u && vm_read32(la) == v) atomic_thread_fence(memory_order_acquire);
+                     if (m == 0x68u && s_ft_sema_t0 && vm_read32(la) == v) {
                          ps3_ft_span(PS3_FT_SEMA, 0, s_sema_offset, v, s_ft_sema_t0, ps3_ft_now());
                          s_ft_sema_t0 = 0;
                      }
@@ -5710,7 +5837,7 @@ index 4929d89c..f47e5bc5 100644
                      if (m == 0x64u)      s_sema_offset = v;
                      else if (m == 0x6Cu) {
                          /* The RSX has fetched past a RELEASE before its
-@@ -2899,6 +2998,20 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2899,6 +3081,20 @@ static void gcm_rsx_process_fifo_unlocked(void)
                  extern unsigned long long ps3_ms_now(void);
                  const unsigned long long now = ps3_ms_now();
                  if (!b_t0 || b_off != s_sema_offset || b_val != v) { b_off = s_sema_offset; b_val = v; b_t0 = now; }
@@ -5731,7 +5858,7 @@ index 4929d89c..f47e5bc5 100644
                  if (!blk_ms || now - b_t0 < blk_ms) {
                      if (PS3_FT_ON() && !s_ft_sema_t0) s_ft_sema_t0 = ps3_ft_now();
                      sem_blocked = 1; break;
-@@ -2925,6 +3038,28 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -2925,6 +3121,28 @@ static void gcm_rsx_process_fifo_unlocked(void)
              if (!wdiag && count && (subch == 0 || (subch == 1 && !s1_2d)) &&
                  ((s_fifo_getoff + 4) >> 20) == ((s_fifo_getoff + count * 4) >> 20)) {
                  const u32 dea = gcm_io2ea(s_fifo_getoff + 4);
@@ -5760,7 +5887,7 @@ index 4929d89c..f47e5bc5 100644
                  if (dea) {
                      if (type == 0 && rsx_process_vp_run(&s_state, method, vm_base + dea, count)) {
                          s_fifo_getoff += 4 + count * 4;
-@@ -3055,9 +3190,20 @@ static void gcm_rsx_process_fifo_unlocked(void)
+@@ -3055,9 +3273,20 @@ static void gcm_rsx_process_fifo_unlocked(void)
                   * which is the macOS path under PS3RECOMP_RSX_ENGINE=dispatch.
                   * It wants the raw method with its subchannel bits for the
                   * same reason the live engine does, and masks them itself. */
@@ -5783,7 +5910,7 @@ index 4929d89c..f47e5bc5 100644
  
                  /* RSX_LIVE_FEED_DBG=1: what the FIFO actually carries. Counted
                   * for any run, live engine or not, so the method stream and the
-@@ -3518,8 +3664,12 @@ u32 cellGcm_display_buffer_count(void)
+@@ -3518,8 +3747,12 @@ u32 cellGcm_display_buffer_count(void)
      return n;
  }
  
@@ -5796,7 +5923,7 @@ index 4929d89c..f47e5bc5 100644
      /* GCM_FLIPCOUNT=1: every flip, with a timestamp. FLIP_DBG caps at 20 lines,
       * which answers "did it ever flip?" and not "is it still flipping, and how
       * fast?" -- the question that matters when a title stops appearing on
-@@ -3692,6 +3842,31 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
+@@ -3692,6 +3925,31 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
  
      printf("[cellGcmSys] SetPrepareFlip(bufferId=%u)\n", bufferId);
  
@@ -5828,7 +5955,7 @@ index 4929d89c..f47e5bc5 100644
      gcm_set_current_display_buffer(bufferId);
      s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
      s_flip_request_count++;
-@@ -3714,6 +3889,15 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
+@@ -3714,6 +3972,15 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
  /* NID: 0x1BFAB6EE */
  CellGcmDisplayInfo* cellGcmGetDisplayBufferByFlipIndex(u32 index)
  {
@@ -23846,7 +23973,7 @@ index c89245ac..77087983 100644
  VMX_INL uint32_t vmx_vcmpbfp(VMX_D, VMX_A, VMX_B) { VMX_ARGS_PREP; int inb = 1;
      for (int i = 0; i < 4; i++) { float x = vmx_f(vmx_w(a, i)), y = vmx_f(vmx_w(b, i));
 diff --git a/runtime/spu/spu_channels.c b/runtime/spu/spu_channels.c
-index 623f285b..798672f5 100644
+index 623f285b..f32c78ea 100644
 --- a/runtime/spu/spu_channels.c
 +++ b/runtime/spu/spu_channels.c
 @@ -40,6 +40,8 @@
@@ -23858,7 +23985,22 @@ index 623f285b..798672f5 100644
  
  #ifdef __cplusplus
  extern "C" {
-@@ -234,6 +236,55 @@ void spu_stop(spu_context* ctx)
+@@ -177,6 +179,14 @@ void (*g_spu_out_mbox_hook)(uint32_t group_id, uint32_t spu_id,
+  * installed, so a title with no SPU-built FIFO pays nothing. */
+ void (*g_spu_put_hook)(uint32_t ea, uint32_t size) = 0;
+ 
++/* Asked before an MFC PUT is copied: the offsets of destination words to
++ * store last (spu_dma.h). The GCM layer installs it so that an SPU filling a
++ * command-buffer hole the RSX walker is parked in replaces the park only once
++ * the rest of the fill is in place (GCM_SPU_PUT_PARK_LAST, cellGcmSys.c; from
++ * the inFAMOUS 2 port). NULL: every PUT is one ascending copy, as before. */
++int (*g_spu_put_order_hook)(uint32_t ea, uint32_t size, const uint8_t* src,
++                            uint32_t* offs, int max) = 0;
++
+ void spu_halt(spu_context* ctx)
+ {
+     /* Register/context dump at halt-asserts: the WWS job's parameter guard
+@@ -234,6 +244,55 @@ void spu_stop(spu_context* ctx)
      static int s_halt = -1;
      if (s_halt < 0) s_halt = getenv("YDKJ_STOP_HALT") ? 1 : 0;
      ctx->status = SPU_STATUS_STOPPED_BY_STOP;
@@ -23914,7 +24056,7 @@ index 623f285b..798672f5 100644
      if (s_halt) spu_halt(ctx);
  }
  
-@@ -242,11 +293,12 @@ void spu_stop(spu_context* ctx)
+@@ -242,11 +301,12 @@ void spu_stop(spu_context* ctx)
   * on entry to spu_run_with_halt and the caller's FPCR is put back on the way out: a run can
   * happen synchronously on a PPU thread (a workload dispatched from the PPU caller), whose
   * lifted floating point must keep round to nearest with denormals. Double precision restores
@@ -23931,7 +24073,7 @@ index 623f285b..798672f5 100644
      static int s_on = -1;
      int on = __atomic_load_n(&s_on, __ATOMIC_RELAXED);
      if (on < 0) {
-@@ -254,12 +306,24 @@ static uint64_t spu_float_mode_enter(void)
+@@ -254,12 +314,24 @@ static uint64_t spu_float_mode_enter(void)
          on = e && e[0] == '1' && !e[1];
          __atomic_store_n(&s_on, on, __ATOMIC_RELAXED);
      }
@@ -23957,7 +24099,7 @@ index 623f285b..798672f5 100644
  #else
      return ~0ull;
  #endif
-@@ -268,6 +332,8 @@ static void spu_float_mode_leave(uint64_t outer)
+@@ -268,6 +340,8 @@ static void spu_float_mode_leave(uint64_t outer)
  {
  #if defined(__aarch64__) && defined(__ARM_NEON) && !defined(SPU_SCALAR_HELPERS)
      if (outer != ~0ull) __asm__ volatile("msr fpcr, %0" :: "r"(outer));
@@ -23966,7 +24108,7 @@ index 623f285b..798672f5 100644
  #else
      (void)outer;
  #endif
-@@ -428,18 +494,14 @@ static DWORD WINAPI spu_pcsample_thread(LPVOID p)
+@@ -428,18 +502,14 @@ static DWORD WINAPI spu_pcsample_thread(LPVOID p)
   * pointer with a generation published by concurrent cleanup. Saturation disables
   * hits permanently rather than permitting a generation-wrap ABA. */
  static _Atomic(uint64_t) s_mfc_cache_generation = 1;
@@ -23987,7 +24129,7 @@ index 623f285b..798672f5 100644
          atomic_store_explicit(&cached, value, memory_order_relaxed);
      }
      return value == 2;
-@@ -447,9 +509,8 @@ static int spu_mfc_cache_enabled(void)
+@@ -447,9 +517,8 @@ static int spu_mfc_cache_enabled(void)
  static void spu_mfc_cache_remember(spu_context* ctx, mfc_engine* engine)
  {
      /* Caller holds either registry lock; removal cannot interleave here. */
@@ -23999,7 +24141,7 @@ index 623f285b..798672f5 100644
  }
  static void spu_mfc_cache_invalidate(void)
  {
-@@ -462,11 +523,10 @@ static void spu_mfc_cache_invalidate(void)
+@@ -462,11 +531,10 @@ static void spu_mfc_cache_invalidate(void)
  static mfc_engine* mfc_for(spu_context* ctx)
  {
      int cache_enabled = spu_mfc_cache_enabled();
@@ -24014,7 +24156,7 @@ index 623f285b..798672f5 100644
      }
      /* Looked up once. mfc_for runs on every MFC channel access, and with
       * SPU_PCSAMPLE unset `started` never became 1, so every access paid a
-@@ -514,6 +574,8 @@ static mfc_engine* mfc_for(spu_context* ctx)
+@@ -514,6 +582,8 @@ static mfc_engine* mfc_for(spu_context* ctx)
  void spu_mfc_release(spu_context* ctx)
  {
      if (!ctx) return;
@@ -24023,7 +24165,7 @@ index 623f285b..798672f5 100644
      AcquireSRWLockExclusive(&s_mfc_claim_lock);
      for (spu_mfc_slot** link = &s_mfc_slots; *link; link = &(*link)->next) {
          if ((*link)->ctx != ctx) continue;
-@@ -765,6 +827,21 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -765,6 +835,21 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
           * the new value, finds no difference, and never raises the event. Nobody
           * wakes anybody. Snapshotting from `ls` makes a later store leave BOTH
           * stale, which is exactly what makes the lost-reservation event fire. */
@@ -24045,7 +24187,7 @@ index 623f285b..798672f5 100644
          memcpy(ctx->resv_line, ls, MFC_ATOMIC_LINE);   /* snapshot for compare */
          /* MFC_RdAtomicStat after a GETLLAR reads 4 (GETLLAR complete), not 0:
           * Havok's SPU allocator (GH3 collide task, LS 0xA66C) re-issues the
-@@ -775,17 +852,66 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
+@@ -775,17 +860,66 @@ static int spu_mfc_atomic(spu_context* ctx, uint32_t cmd)
          /* A GETLLAR re-issued millions of times on one line is an SPU spin-wait
           * that nobody is releasing (a ticket lock, a counter barrier). Say so
           * once per line with the line's head, so the stuck word is visible
@@ -24121,7 +24263,7 @@ index 623f285b..798672f5 100644
          /* SPU_LLARWATCH=<hex EA>: every GETLLAR of that line, with the LSA it
           * used and the first word as it lands in BOTH places.
           *
-@@ -1193,6 +1319,32 @@ void spu_ch_wake(spu_context* ctx)
+@@ -1193,6 +1327,32 @@ void spu_ch_wake(spu_context* ctx)
      WakeAllConditionVariable((CONDITION_VARIABLE*)&ctx->ch_wait_cv);
  }
  
@@ -24154,7 +24296,7 @@ index 623f285b..798672f5 100644
  /* PS3_FTRACE: when this SPU thread last left a blocking wait. The time between
   * two waits is a busy span, tagged with the lifted image and the SPURS workload
   * id the kernel keeps at LS 0x1DC (SpursKernelContext.wklCurrentId) when it
-@@ -1811,18 +1963,6 @@ static spu_lifted_fn spu_lifted_lookup_full(const spu_context* ctx, uint32_t lsa
+@@ -1811,18 +1971,6 @@ static spu_lifted_fn spu_lifted_lookup_full(const spu_context* ctx, uint32_t lsa
   * there. Misses (NULL) are not cached, so a rejected or unlifted target is
   * resolved every time, as before. SPU_DISPATCH_CACHE=shadow runs the full
   * resolver on every hit, counts disagreements and returns its answer. */
@@ -24173,7 +24315,7 @@ index 623f285b..798672f5 100644
  static unsigned long long s_dcache_hits, s_dcache_misses, s_dcache_shadow_bad;
  static int spu_dcache_mode(void)   /* 0 off, 1 on, 2 shadow */
  {
-@@ -1851,33 +1991,28 @@ spu_lifted_fn spu_lifted_lookup(const spu_context* ctx, uint32_t lsa)
+@@ -1851,33 +1999,28 @@ spu_lifted_fn spu_lifted_lookup(const spu_context* ctx, uint32_t lsa)
      const int mode = spu_dcache_mode();
      if (!mode || !ctx) return spu_lifted_lookup_full(ctx, lsa, NULL);
      spu_context* c = (spu_context*)ctx;
@@ -24213,7 +24355,7 @@ index 623f285b..798672f5 100644
      }
      if (mode == 2) {   /* shared counters only in shadow mode: they would bounce between SPU threads */
          __atomic_fetch_add(&s_dcache_misses, 1, __ATOMIC_RELAXED);
-@@ -1888,7 +2023,7 @@ spu_lifted_fn spu_lifted_lookup(const spu_context* ctx, uint32_t lsa)
+@@ -1888,7 +2031,7 @@ spu_lifted_fn spu_lifted_lookup(const spu_context* ctx, uint32_t lsa)
      if (fn) {
          /* The resolver may have verified a pending slot; the entry records the
           * residency it resolved against, read after it. */
@@ -24222,7 +24364,7 @@ index 623f285b..798672f5 100644
          e->residency = c->dcache_residency; e->image = c->image_id;
          e->ovl = c->resident_ovl; e->task = c->resident_task;
          e->reloc = reloc; e->reloc_delta = c->reloc_delta;
-@@ -2331,6 +2466,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
+@@ -2331,6 +2474,46 @@ static void spu_ef_deliver_owed(spu_context* ctx, uint32_t wobj)
                  (unsigned)bits, wobj); }
  }
  
@@ -24269,7 +24411,7 @@ index 623f285b..798672f5 100644
  void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by the pure interpreter (spu_interp.c) */
  {
      uint32_t raw = ctx->gpr[3]._u32[0];
-@@ -2370,7 +2545,9 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2370,7 +2553,9 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
       * woken). Honour the first call, halt on the rest. Each task runs on its own
       * host thread, so a thread-local count is per task. */
      static _Thread_local int s_exit_seen = 0;
@@ -24280,7 +24422,7 @@ index 623f285b..798672f5 100644
          if (s_exit_seen++ == 0) { ctx->gpr[3]._u32[0] = 0; return; }   /* bootstrap */
          { static int _n = 0; if (PS3_LOG_FIRST(_n, 8))
              fprintf(stderr, "[spu] cri task EXIT #%d -- halting (was spinning)\n",
-@@ -2379,7 +2556,7 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2379,7 +2564,7 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
          spu_halt(ctx);
          return;
      }
@@ -24289,7 +24431,7 @@ index 623f285b..798672f5 100644
          ctx->status = SPU_STATUS_STOPPED_BY_STOP;
          spu_halt(ctx);          /* longjmp out to spu_run_with_halt; post-run writes exit code */
          return;
-@@ -2449,16 +2626,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
+@@ -2449,16 +2634,43 @@ void spu_spurs_taskset_syscall(spu_context* ctx)   /* non-static: also called by
              extern void spu_taskset_parked_add(uint32_t, uint32_t, uint32_t);
              extern void spu_taskset_parked_del(uint32_t, uint32_t);
              extern int spu_taskset_consume_wake(uint32_t);
@@ -24334,7 +24476,7 @@ index 623f285b..798672f5 100644
              spu_ef_deliver_owed(ctx, wobj);
          }
          ctx->gpr[3]._u32[0] = 0;
-@@ -2787,7 +2991,9 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2787,7 +2999,9 @@ void spu_indirect_branch(spu_context* ctx)
       * the taskset from garbage -> waiting!=0 -> wrong resume path -> savedContextLr=0.
       * Inject r4 = taskset EA (0x0F000000) at the policy entry dispatch (this is the
       * exact point before the entry reads r4, after the kernel's arg setup). */
@@ -24345,7 +24487,7 @@ index 623f285b..798672f5 100644
          static int s_r4 = -1; if (s_r4 < 0) s_r4 = getenv("YDKJ_CRI_CHAIN") ? 1 : 0;
          if (s_r4) {
              /* Force ctxt->taskset @LS 0x27B8 = the REAL game taskset EA on every
-@@ -2969,6 +3175,15 @@ void spu_indirect_branch(spu_context* ctx)
+@@ -2969,6 +3183,15 @@ void spu_indirect_branch(spu_context* ctx)
                if (PS3_LOG_FIRST(_n, 8))
                    fprintf(stderr, "[spu] img=%d interpreting unlifted LS 0x%05X "
                            "(runtime-loaded code)\n", ctx->image_id, p);
@@ -24648,7 +24790,7 @@ index 859aa6bd..6f9b8bce 100644
  /* Central per-transfer hooks (stubbed in spu_drain.c until their milestones). */
  void yz_lockstep_tick(spu_context* ctx);             /* round-robin token gate */
 diff --git a/runtime/spu/spu_dma.h b/runtime/spu/spu_dma.h
-index b68b18e8..e2eb9922 100644
+index b68b18e8..6426c3a0 100644
 --- a/runtime/spu/spu_dma.h
 +++ b/runtime/spu/spu_dma.h
 @@ -30,6 +30,8 @@ extern "C" {
@@ -24660,7 +24802,35 @@ index b68b18e8..e2eb9922 100644
  
  /* Guard against a guest DMA whose effective address lands in reserved-but-
   * uncommitted guest memory (the 4 GB VM is MEM_RESERVE; only main mem / RSX /
-@@ -309,7 +311,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -205,6 +207,27 @@ static void spu_put_watch_hit(const spu_context* spu, uint32_t lsa, uint64_t ea,
+  * Execute a single DMA transfer between local store and main memory.
+  * Returns 0 on success, -1 on error.
+  */
++/* host -> guest with some 4-byte words stored last (GCM_SPU_PUT_PARK_LAST):
++ * offs[0..k) ascending, 4-aligned byte offsets. Everything else is copied
++ * first; then each listed word, highest first, after a release fence, so a
++ * reader that sees one of them new and reads on with acquire sees every byte
++ * stored before it. From the inFAMOUS 2 port (gm_copy_to_words_last). */
++static inline void spu_copy_words_last(uint8_t* g, const uint8_t* s, uint32_t n,
++                                       const uint32_t* offs, int k)
++{
++    uint32_t at = 0;
++    for (int i = 0; i < k; i++) {
++        if (offs[i] > at) memcpy(g + at, s + at, offs[i] - at);
++        at = offs[i] + 4u;
++    }
++    if (n > at) memcpy(g + at, s + at, n - at);
++    for (int i = k - 1; i >= 0; i--) {
++        uint32_t v; memcpy(&v, s + offs[i], 4);
++        __atomic_thread_fence(__ATOMIC_RELEASE);
++        __atomic_store_n((uint32_t*)(void*)(g + offs[i]), v, __ATOMIC_RELAXED);
++    }
++}
++
+ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+                                    uint32_t size, uint32_t cmd)
+ {
+@@ -309,7 +332,10 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
            int malformed = (size == 0) || (size > 0x4000)
                         || (size >= 16 && (size & 15))
                         || (((lsa ^ (uint32_t)ea) & 15) != 0)
@@ -24672,7 +24842,7 @@ index b68b18e8..e2eb9922 100644
            if (malformed) {
                static int _n = 0;
                if (PS3_LOG_FIRST(_n, 8))
-@@ -330,6 +335,12 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+@@ -330,6 +356,12 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
            if (bad && PS3_LOG_FIRST(_n, 12))
                fprintf(stderr, "[dmachk] BAD pc=0x%05X cmd=0x%X lsa=0x%05X ea=0x%08X size=%u%c",
                        (uint32_t)spu->pc & SPU_LS_MASK, cmd, lsa, (uint32_t)ea, size, 10); } }
@@ -24685,7 +24855,48 @@ index b68b18e8..e2eb9922 100644
      /* SPU_PUTHIST=1: histogram of PUT destinations by 1 MB bucket. "the SPU
       * ran 112k instructions" does not say whether its results reached the
       * buffer the RSX reads; this says where they actually went. */
-@@ -1390,21 +1401,25 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -747,6 +779,12 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+             spu_lockguard_check(spu, (uint32_t)ea, (const uint8_t*)ls_ptr, size, "PUT");
+             uint32_t a0 = (uint32_t)ea & ~127u;
+             uint32_t a1 = ((uint32_t)ea + size - 1u) & ~127u;
++            /* Words to store last: a self-JUMP park of the RSX walker under
++             * this PUT (g_spu_put_order_hook, GCM_SPU_PUT_PARK_LAST). */
++            uint32_t last_offs[8]; int n_last = 0;
++            { extern int (*g_spu_put_order_hook)(uint32_t, uint32_t, const uint8_t*, uint32_t*, int);
++              int (*oh)(uint32_t, uint32_t, const uint8_t*, uint32_t*, int) = g_spu_put_order_hook;
++              if (oh) n_last = oh((uint32_t)ea, size, (const uint8_t*)ls_ptr, last_offs, 8); }
+             int span_reserved = 0;
+             for (uint32_t a = a0; ; a += 128u) {
+                 if (spu_coh_is_reserved(a)) { span_reserved = 1; break; }
+@@ -755,7 +793,7 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+             /* Lines the unlocked pass left for the locked one: a 16 KiB
+              * transfer spans at most 129 lines. */
+             uint64_t locked_lines[3] = {0, 0, 0};
+-            if (span_reserved && a0 != a1 && ((a1 - a0) >> 7) < 64u * 3u) {
++            if (!n_last && span_reserved && a0 != a1 && ((a1 - a0) >> 7) < 64u * 3u) {
+                 const uint32_t ea32 = (uint32_t)ea;
+                 uint32_t i = 0;
+                 for (uint32_t a = a0; ; a += 128u, i++) {
+@@ -781,14 +819,16 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
+                 spu_lockline_unlock();
+             } else if (span_reserved) {
+                 spu_lockline_lock();
+-                memcpy(ea_ptr, ls_ptr, size);
++                if (n_last) spu_copy_words_last(ea_ptr, ls_ptr, size, last_offs, n_last);
++                else memcpy(ea_ptr, ls_ptr, size);
+                 for (uint32_t a = a0; ; a += 128u) {
+                     if (spu_coh_is_reserved(a)) spu_coh_notify_write_except(a, spu);
+                     if (a == a1) break;
+                 }
+                 spu_lockline_unlock();
+             } else {
+-                memcpy(ea_ptr, ls_ptr, size);
++                if (n_last) spu_copy_words_last(ea_ptr, ls_ptr, size, last_offs, n_last);
++                else memcpy(ea_ptr, ls_ptr, size);
+                 for (uint32_t a = a0; ; a += 128u) {
+                     if (spu_coh_is_reserved(a)) {
+                         spu_lockline_lock();
+@@ -1390,21 +1430,25 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
       * count-only rule halted a healthy job and wedged the frame. Halt only once
       * the repeats have also lasted SPU_DMA_REPEAT_SECS (default 30) of wall
       * time. Below that, back off 1 ms per repeat rather than spinning. */
@@ -24722,7 +24933,7 @@ index b68b18e8..e2eb9922 100644
        /* SPU_DMA_REPEAT_LOG=<n>: report the first n repeat episodes per
         * thread as they end (image, pc, transfer, repeats, duration), and a
         * per-image total every 4096 episodes. Says what a job is polling and
-@@ -1447,6 +1462,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
+@@ -1447,6 +1491,7 @@ static inline int mfc_submit(mfc_engine* mfc, spu_context* spu, uint32_t cmd)
  #undef s_last_lsa
  #undef s_rep
  #undef s_since
