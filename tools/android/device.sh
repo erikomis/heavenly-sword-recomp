@@ -61,21 +61,27 @@ hs_device_lock() {   # <what>
         (( waited % 300 == 0 )) && print -u2 "device: battery at ${lvl}%, waiting for ${HS_BATTERY_MIN:-25}%"
         sleep 60; (( waited += 60 ))
     done
-    # Thermal gate before a measured run (2026-12-24, R1's finding: back-to-back
-    # holds left cpu7 capped at 2.40 of 3.21 GHz with the battery at 42 C while
-    # the CPU sensors had cooled, so runs were not comparable). Wait, without
-    # the lock, for the battery under 37.0 C and cpu7's cap lifted; give up
-    # after 40 min and run anyway (logged). HS_THERMAL_GATE=0 skips it.
+    # Thermal gate before a measured run (2026-12-24, R1's findings): warm
+    # after back-to-back holds (battery 39-42 C, charging), the tablet caps
+    # its big cores, cpu2-4 at 2.61 or 2.32 of 3.01 GHz, with ThermalStatus
+    # still 0 and cpu7 often uncapped; R1's frame rate followed the cap
+    # (28-29 fps at 3.0 GHz, 24-27 capped), so runs under different caps are
+    # not comparable. Wait, without the lock, until no cpu is capped
+    # (scaling_max_freq == cpuinfo_max_freq on all of them), the battery is
+    # under 37.0 C and the hottest CPU sensor under 55 C; give up after
+    # 40 min and run anyway (logged). HS_THERMAL_GATE=0 skips it.
     if [[ $what == probe* ]] && [ "${HS_THERMAL_GATE:-1}" != 0 ]; then
-        local tg0=$SECONDS bt fq
+        local tg0=$SECONDS bt caps ct
         while :; do
             bt=$(adb -s $serial shell dumpsys battery 2>/dev/null | awk '/^ *temperature:/ {print $2; exit}' | tr -d '\r')
-            fq=($(adb -s $serial shell 'cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq /sys/devices/system/cpu/cpu7/cpufreq/cpuinfo_max_freq' 2>/dev/null | tr -d '\r'))
-            if [[ $bt == <-> ]] && (( bt < 370 )) && [ -n "${fq[1]}" ] && [ "${fq[1]}" = "${fq[2]}" ]; then
-                print -u2 "device: thermal ok (battery ${bt}, cpu7 cap ${fq[1]})"; break
+            caps=$(adb -s $serial shell 'for c in /sys/devices/system/cpu/cpu[0-9]*; do m=$(cat $c/cpufreq/scaling_max_freq); x=$(cat $c/cpufreq/cpuinfo_max_freq); [ "$m" = "$x" ] || echo -n "${c##*/}:$m "; done; echo ok' 2>/dev/null | tr -d '\r')
+            ct=$(adb -s $serial shell dumpsys thermalservice 2>/dev/null | sed -n '/Current temperatures from HAL/,/Current cooling devices/p' |
+                 awk '/mName=CPU/ { v=$0; sub(/.*mValue=/, "", v); sub(/,.*/, "", v); if (m == "" || v+0 > m) m = v+0 } END { print int(m) }')
+            if [[ $bt == <-> ]] && (( bt < 370 )) && [ "$caps" = ok ] && [[ $ct == <-> ]] && (( ct < 55 )); then
+                print -u2 "device: thermal ok (battery ${bt}, cpu ${ct} C, no cpu capped)"; break
             fi
-            (( SECONDS - tg0 >= 2400 )) && { print -u2 "device: thermal gate gave up after 40 min (battery ${bt:-?}, cpu7 ${fq[*]:-?})"; break; }
-            (( (SECONDS - tg0) % 300 < 60 )) && print -u2 "device: thermal wait (battery ${bt:-?}, cpu7 cap ${fq[1]:-?}/${fq[2]:-?})"
+            (( SECONDS - tg0 >= 2400 )) && { print -u2 "device: thermal gate gave up after 40 min (battery ${bt:-?}, cpu ${ct:-?} C, caps ${caps:-?})"; break; }
+            (( (SECONDS - tg0) % 300 < 60 )) && print -u2 "device: thermal wait (battery ${bt:-?}, cpu ${ct:-?} C, caps ${caps:-?})"
             sleep 60
         done
     fi
