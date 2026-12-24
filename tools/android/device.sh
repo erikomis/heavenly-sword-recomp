@@ -61,6 +61,24 @@ hs_device_lock() {   # <what>
         (( waited % 300 == 0 )) && print -u2 "device: battery at ${lvl}%, waiting for ${HS_BATTERY_MIN:-25}%"
         sleep 60; (( waited += 60 ))
     done
+    # Thermal gate before a measured run (2026-12-24, R1's finding: back-to-back
+    # holds left cpu7 capped at 2.40 of 3.21 GHz with the battery at 42 C while
+    # the CPU sensors had cooled, so runs were not comparable). Wait, without
+    # the lock, for the battery under 37.0 C and cpu7's cap lifted; give up
+    # after 40 min and run anyway (logged). HS_THERMAL_GATE=0 skips it.
+    if [[ $what == probe* ]] && [ "${HS_THERMAL_GATE:-1}" != 0 ]; then
+        local tg0=$SECONDS bt fq
+        while :; do
+            bt=$(adb -s $serial shell dumpsys battery 2>/dev/null | awk '/^ *temperature:/ {print $2; exit}' | tr -d '\r')
+            fq=($(adb -s $serial shell 'cat /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq /sys/devices/system/cpu/cpu7/cpufreq/cpuinfo_max_freq' 2>/dev/null | tr -d '\r'))
+            if [[ $bt == <-> ]] && (( bt < 370 )) && [ -n "${fq[1]}" ] && [ "${fq[1]}" = "${fq[2]}" ]; then
+                print -u2 "device: thermal ok (battery ${bt}, cpu7 cap ${fq[1]})"; break
+            fi
+            (( SECONDS - tg0 >= 2400 )) && { print -u2 "device: thermal gate gave up after 40 min (battery ${bt:-?}, cpu7 ${fq[*]:-?})"; break; }
+            (( (SECONDS - tg0) % 300 < 60 )) && print -u2 "device: thermal wait (battery ${bt:-?}, cpu7 cap ${fq[1]:-?}/${fq[2]:-?})"
+            sleep 60
+        done
+    fi
     HS_DEVICE_LOCK=/Users/Shared/r1android/device-$serial.lock
     mkdir -p /Users/Shared/r1android 2>/dev/null
     # The lock, queue and tier files live there: use it only as a real

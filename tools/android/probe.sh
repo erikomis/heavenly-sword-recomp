@@ -51,6 +51,15 @@ done
 on_dev "cat files/env.txt.probe-saved 2>/dev/null > files/env.txt; cat files/env.txt.new >> files/env.txt; rm files/env.txt.new"
 
 adb shell am force-stop $PKG
+# With the tablet lock held, no other recomp may stay in front: one left in the
+# foreground through another port's hold took the surface, and that run drew
+# nothing (R2, 2026-12-24). The rule the ports share: every recomp package but
+# ours and the toolchain, never The Punisher's (agreed to be left alone).
+for op in $(adb shell pm list packages | tr -d '\r' | sed -n 's/^package://p' |
+            grep -E 'recomp|erikomis' | grep -v toolchain | grep -vx "$PKG" |
+            grep -vx 'io.github.erikomis.punisher'); do
+    adb shell am force-stop "$op"
+done
 adb logcat -c
 adb logcat -v time > "$out/$label.logcat" 2>/dev/null &
 lc=$!
