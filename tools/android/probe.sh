@@ -34,6 +34,19 @@ snap=${PROBE_SNAP:-30}
 
 hs_device_lock "probe $label ${secs}s" || exit 2
 trap hs_device_unlock EXIT; trap 'hs_device_unlock; exit 130' INT TERM
+# Watchdog: an adb call made while the USB transport is dropping can sit in
+# "waiting for device" for hours (PES held the tablet ~22 h that way on
+# 2026-12-24, ending in "protocol fault"), and an alive pid keeps the lock
+# from ever counting as stale. Past the run plus HS_PROBE_GRACE seconds
+# (default 900) the probe's children are killed and it is sent TERM, so its
+# trap restores and unlocks; if that hangs too, 120 s later it is killed and
+# the lock goes stale (dead pid) for the others to reclaim.
+( me=$$; dl=$(( secs + ${HS_PROBE_GRACE:-900} )); t=0
+  while kill -0 $me 2>/dev/null && (( t < dl )); do sleep 10; (( t += 10 )); done
+  kill -0 $me 2>/dev/null || exit 0
+  print -u2 "probe: WATCHDOG: still running ${t}s after start (limit ${dl}s); stopping it"
+  pkill -P $me 2>/dev/null; kill -TERM $me 2>/dev/null
+  sleep 120; kill -0 $me 2>/dev/null && { pkill -KILL -P $me 2>/dev/null; kill -KILL $me 2>/dev/null; } ) &!
 adb shell run-as $PKG true 2>/dev/null || { print -u2 "probe: $PKG is not installed (tools/android/install.sh)"; exit 1; }
 
 {
