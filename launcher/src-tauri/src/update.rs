@@ -55,6 +55,11 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// The commit checked out in `root`, in full ("" when it can't be read).
+pub fn head(root: &Path) -> String {
+    git(root, &["rev-parse", "HEAD"]).unwrap_or_default()
+}
+
 #[derive(Serialize, Default, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Sources {
@@ -270,8 +275,27 @@ pub fn managed() -> bool {
 /// unpacks it into), beside the program itself elsewhere. The .dmg, the
 /// update archive and the Windows setup carry no such file.
 fn beside_profile(exe: &Path) -> bool {
+    install_folder(exe).is_some()
+}
+
+/// The folder that recomplauncher.json is in: RecompLauncher's `{install}`.
+fn install_folder(exe: &Path) -> Option<&Path> {
     let top = exe.ancestors().find(|a| a.extension().is_some_and(|x| x == "app")).unwrap_or(exe).parent();
-    top.is_some_and(|d| d.join("recomplauncher.json").is_file())
+    top.filter(|d| d.join("recomplauncher.json").is_file())
+}
+
+/// The game's data folder in the RecompLauncher install this app sits in:
+/// `{data}`, which is always `{install}/recompdata` and is passed as
+/// RECOMPLAUNCHER_DATA to what RecompLauncher starts itself. The window
+/// opened from the game's page gets no variable and finds it here.
+pub fn kept_data() -> Option<PathBuf> {
+    data_beside(&std::env::current_exe().ok()?)
+}
+
+/// Only a folder that is there: RecompLauncher makes it before the first
+/// setup or Play, so the zip unpacked by hand keeps the usual folder.
+fn data_beside(exe: &Path) -> Option<PathBuf> {
+    install_folder(exe).map(|d| d.join("recompdata")).filter(|d| d.is_dir())
 }
 
 fn updates_off(no_check: Option<&std::ffi::OsStr>, managed: bool) -> bool {
@@ -498,10 +522,16 @@ mod tests {
         let exe = macos.join("heavenly-sword-launcher");
         fs::write(&exe, b"").unwrap();
         assert!(!beside_profile(&exe));
+        fs::create_dir_all(macos.join("recompdata")).unwrap();
+        assert_eq!(data_beside(&exe), None, "no recomplauncher.json, no data folder");
         fs::write(macos.join("recomplauncher.json"), b"{}").unwrap();
         assert!(!beside_profile(&exe), "only beside the .app counts on a Mac");
         fs::write(d.join("recomplauncher.json"), b"{}").unwrap();
         assert!(beside_profile(&exe));
+        // and its data folder, once RecompLauncher has made it
+        assert_eq!(data_beside(&exe), None);
+        fs::create_dir_all(d.join("recompdata")).unwrap();
+        assert_eq!(data_beside(&exe), Some(d.join("recompdata")));
         // a program outside a bundle (Windows): the file beside it
         let plain = d.join("win");
         fs::create_dir_all(&plain).unwrap();

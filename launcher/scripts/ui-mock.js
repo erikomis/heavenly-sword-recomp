@@ -78,7 +78,7 @@
       disc, icon: null, background: null,
       lastSave: { name: "BCUS98132", title: "Heavenly Sword", subtitle: "Chapter 1", modified: now - 3600 * 5, folder: "/saves" },
       gameRunning: !!flags.running, otherGameRunning: false, rebuildRunning: false, playDir: data, dataRoot: data,
-      hostSupported: true, experimental: false, os: "macos", appBundle: "/Applications/Heavenly Sword Launcher.app", finderIcon: false, version: "0.1.1",
+      dataGiven: false, hostSupported: true, experimental: false, os: "macos", appBundle: "/Applications/Heavenly Sword Launcher.app", finderIcon: false, version: "0.1.1",
       features,
     }),
     get_input_map: () => inputMap,

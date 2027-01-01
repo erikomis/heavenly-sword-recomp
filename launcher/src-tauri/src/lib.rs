@@ -278,10 +278,44 @@ fn appdata() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| home().join("AppData").join("Roaming"))
 }
 
+/// The folder RecompLauncher (or a launcher like it) gives this game for
+/// everything it writes: RECOMPLAUNCHER_DATA when one started the app, else
+/// the same folder found from the app's own place (update::kept_data), for
+/// the window opened from the game's page. Decided once, so a window that is
+/// open never changes folders.
+fn given_data() -> Option<PathBuf> {
+    static GIVEN: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    GIVEN.get_or_init(|| given_data_from(std::env::var_os("RECOMPLAUNCHER_DATA")).or_else(update::kept_data)).clone()
+}
+
+fn given_data_from(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    var.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// A folder picked in the window (the port folder, the play folder). It does
+/// not count with a given data folder: a game RecompLauncher starts keeps
+/// everything in there, and RecompLauncher looks for it there only.
+fn folder_setting<'a>(picked: &'a str, given: Option<&Path>) -> &'a str {
+    if given.is_some() { "" } else { picked.trim() }
+}
+
+/// A folder or file from the environment, for a launcher on its own only.
+fn own_var(key: &str) -> Option<PathBuf> {
+    if given_data().is_some() {
+        return None;
+    }
+    std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
 /// The launcher's own folder: launcher.json, backups, reports, the shader
 /// cache, and the disc SELF keys tools/fetch_keys.py writes (keys/). Also the
-/// default play folder.
+/// default play folder. The folder RecompLauncher gives (given_data), else
+/// the system's usual place.
 fn data_root() -> PathBuf {
+    given_data().unwrap_or_else(own_data_root)
+}
+
+fn own_data_root() -> PathBuf {
     if cfg!(target_os = "macos") {
         home().join("Library/Application Support/heavenly-sword-recomp")
     } else if cfg!(windows) {
@@ -327,7 +361,7 @@ fn reports_dir() -> PathBuf {
 
 /// The disc SELF key file tools/setup.sh writes (tools/env.sh's HS_KEYS).
 fn keys_path() -> PathBuf {
-    std::env::var_os("HS_KEYS").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| data_root().join("keys/self_keys.txt"))
+    own_var("HS_KEYS").unwrap_or_else(|| data_root().join("keys/self_keys.txt"))
 }
 
 /// The player's controls file (PS3_INPUT_MAP), next to launcher.json. It
@@ -440,9 +474,9 @@ fn write_settings(s: &Settings) -> Result<(), String> {
     fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
-/// The play folder: the setting, else the data root.
+/// The play folder: the setting (folder_setting), else the data root.
 fn play_dir(s: &Settings) -> PathBuf {
-    let p = s.play_dir.trim();
+    let p = folder_setting(&s.play_dir, given_data().as_deref());
     if p.is_empty() {
         data_root()
     } else {
@@ -466,8 +500,24 @@ fn parse_env_lines(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The variables that say where the game keeps its saves, settings and caches.
+const GAME_PLACES: &[&str] = &[
+    "HS_ROOT", "PS3_VFS_ROOT", "PS3_HDD0_ROOT", "PS3_HDD1_ROOT", "PS3_GAMEDATA_ROOT", "PS3_OVERLAY_INI", "PS3_INPUT_MAP_SAVE",
+    "PS3RECOMP_MSL_CACHE", "PS3RECOMP_SPIRV_CACHE", "PS3RECOMP_VK_PIPELINE_CACHE", "RSX_SHADER_CACHE_DIR",
+];
+
+/// The extra variables. With a given data folder those of GAME_PLACES are
+/// left out; an empty or 0 shader cache only turns it off and stays.
+fn extra_vars(s: &Settings, given: Option<&Path>) -> Vec<(String, String)> {
+    let mut vars = parse_env_lines(&s.extra_env);
+    if given.is_some() {
+        vars.retain(|(k, v)| !GAME_PLACES.contains(&k.as_str()) || (k == "PS3RECOMP_MSL_CACHE" && matches!(v.as_str(), "" | "0")));
+    }
+    vars
+}
+
 fn extra_var(s: &Settings, key: &str) -> Option<String> {
-    parse_env_lines(&s.extra_env).into_iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
+    extra_vars(s, given_data().as_deref()).into_iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
 fn now_secs() -> u64 {
@@ -824,10 +874,15 @@ fn real_path(p: PathBuf) -> PathBuf {
     r
 }
 
-/// Port folders found on this Mac: HS_ROOT, the repository the launcher
-/// comes from, then a folder one level under the usual places that has the
-/// EBOOT build. Complete builds first, the newest build first.
-fn find_port_dirs_now() -> Vec<Builds> {
+/// Where a port folder may be: HS_ROOT, the repository the launcher comes
+/// from, "Install the game"'s own sources, then every folder one level under
+/// the usual places that has the EBOOT build. With a `given` data folder
+/// only the sources in it: a build elsewhere is not the one that launcher
+/// set up.
+fn port_dir_candidates(given: Option<&Path>) -> Vec<PathBuf> {
+    if let Some(d) = given {
+        return Some(d.join("src")).filter(|p| p.join("tools/rebuild.sh").is_file()).into_iter().collect();
+    }
     let mut cands: Vec<PathBuf> = Vec::new();
     if let Some(r) = std::env::var_os("HS_ROOT") {
         cands.push(PathBuf::from(r));
@@ -847,8 +902,14 @@ fn find_port_dirs_now() -> Vec<Builds> {
             }
         }
     }
+    cands
+}
+
+/// Port folders found on this Mac (port_dir_candidates), complete builds
+/// first, the newest build first.
+fn find_port_dirs_now() -> Vec<Builds> {
     let mut seen = std::collections::HashSet::new();
-    let mut v: Vec<Builds> = cands
+    let mut v: Vec<Builds> = port_dir_candidates(given_data().as_deref())
         .into_iter()
         .filter(|p| p.is_dir())
         .map(real_path)
@@ -859,9 +920,10 @@ fn find_port_dirs_now() -> Vec<Builds> {
     v
 }
 
-/// The port folder in use: the setting, else the best one found.
+/// The port folder in use: the setting (folder_setting), else the best one
+/// found.
 fn port_root(s: &Settings) -> Option<PathBuf> {
-    let p = s.port_dir.trim();
+    let p = folder_setting(&s.port_dir, given_data().as_deref());
     if !p.is_empty() {
         return Some(PathBuf::from(p));
     }
@@ -949,7 +1011,16 @@ fn shader_cache_dir(s: &Settings) -> Option<PathBuf> {
     match extra_var(s, "PS3RECOMP_MSL_CACHE") {
         Some(v) if v.is_empty() || v == "0" => None,
         Some(v) => Some(PathBuf::from(v)),
-        None => s.shader_cache.then(|| data_root().join("shader-cache")),
+        None => s.shader_cache.then(|| default_shader_cache(given_data().as_deref())),
+    }
+}
+
+/// `<data>/shader-cache`, or in a `given` data folder its cache/, where
+/// RecompLauncher expects what can be made again.
+fn default_shader_cache(given: Option<&Path>) -> PathBuf {
+    match given {
+        Some(d) => d.join("cache/shader-cache"),
+        None => own_data_root().join("shader-cache"),
     }
 }
 
@@ -1431,7 +1502,7 @@ fn launch_env(s: &Settings, vfs: &Path, play: &Path, icon: Option<&Path>, input:
         set("PS3_FRAMECLOCK_US", s.frame_clock_us.clamp(250, 16000).to_string());
     }
     set("PS3_VERBOSE", if s.quiet_log { "0" } else { "1" }.into());
-    env.extend(parse_env_lines(&s.extra_env));
+    env.extend(extra_vars(s, given_data().as_deref()));
     env
 }
 
@@ -1602,6 +1673,11 @@ fn game_command(argv: &[String], env: &[(String, String)], dir: &Path) -> Comman
         .env_remove("PS3RECOMP_HOST_SURFACES")
         .env_remove("PS3RECOMP_WINDOW_STATE")
         .stdin(Stdio::null());
+    if given_data().is_some() {
+        for k in GAME_PLACES {
+            cmd.env_remove(k);
+        }
+    }
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -1705,6 +1781,8 @@ pub struct Status {
     rebuild_running: bool,
     play_dir: String,
     data_root: String,
+    /// RecompLauncher gives the data folder: the port and play folders are in it.
+    data_given: bool,
     host_supported: bool,
     /// The window can install and rebuild the game here.
     build_supported: bool,
@@ -1742,6 +1820,7 @@ async fn get_status(app: AppHandle, state: State<'_, AppState>) -> Result<Status
             rebuild_running,
             play_dir: self::s(&play),
             data_root: self::s(&data_root()),
+            data_given: given_data().is_some(),
             host_supported: host_supported(),
             build_supported: build_supported(),
             experimental: cfg!(windows),
@@ -2374,7 +2453,7 @@ fn brew_missing() -> Vec<String> {
 /// The toolkit checkout tools/env.sh uses: PS3RECOMP_DIR, else
 /// ../ps3recomp-hs next to the port.
 fn toolkit_dir(root: &Path) -> PathBuf {
-    std::env::var_os("PS3RECOMP_DIR").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| root.join("../ps3recomp-hs"))
+    own_var("PS3RECOMP_DIR").unwrap_or_else(|| root.join("../ps3recomp-hs"))
 }
 
 /// The disk space a full install still needs here: none once the builds are there.
@@ -2681,12 +2760,16 @@ fn start_rebuild(app: AppHandle, state: State<'_, AppState>, req: RebuildRequest
     if let Some(j) = req.jobs.filter(|j| *j > 0) {
         cmd.env("JOBS", j.to_string());
     }
+    build_env(&mut cmd, given_data().as_deref());
     own_process_group(&mut cmd);
+    let full = STEPS.iter().all(|s| req.steps.is_empty() || req.steps.iter().any(|x| x == s));
+    let sink = std::sync::Arc::new(WindowSink { app: app.clone(), event: "rebuild", which: |s| &s.rebuild });
+    let sink = prepare::keep_marker(&root, full, sink)?;
     let child = cmd.spawn().map_err(|e| format!("zsh: {e}"))?;
     *slot = Some(child.id());
     drop(slot);
     let _ = app.emit("rebuild-line", format!("$ cd {} && tools/rebuild.sh {}", root.display(), if req.steps.is_empty() { STEPS.join(" ") } else { req.steps.join(" ") }));
-    stream_child(&app, child, "rebuild", |s| &s.rebuild);
+    stream_output(child, None, sink);
     Ok(())
 }
 
@@ -2770,6 +2853,7 @@ fn android_command(root: &Path, arg: &str, nice: bool) -> Command {
         .env("HS_DEPS", android_deps_dir())
         .env("TERM", "dumb")
         .stdin(Stdio::null());
+    build_env(&mut cmd, given_data().as_deref());
     cmd
 }
 
@@ -2913,6 +2997,25 @@ pub(crate) struct InstallJob {
     at: PathBuf,
 }
 
+/// The variables that send the build scripts to other folders (tools/env.sh,
+/// tools/android_apk.sh).
+const BUILD_PLACES: &[&str] = &[
+    "HS_ROOT", "PS3RECOMP_DIR", "HS_GAME", "HS_EBOOT", "HS_EBOOT_BIN", "HS_ANALYSIS", "HS_RECOMP", "HS_BUILD", "HS_VFS_ROOT", "HS_VENV", "PY",
+    "HS_ANDROID_DEPS", "HS_ANDROID_BUILD",
+];
+
+/// With a `given` data folder the build scripts keep the disc keys and pip's
+/// downloads in it too, and work on the sources in it whatever the
+/// environment says; without one their own places stay.
+fn build_env(cmd: &mut Command, given: Option<&Path>) {
+    if let Some(d) = given {
+        for k in BUILD_PLACES {
+            cmd.env_remove(k);
+        }
+        cmd.env("HS_KEYS", d.join("keys/self_keys.txt")).env("PIP_CACHE_DIR", d.join("cache/pip"));
+    }
+}
+
 /// Everything "Install the game" decides before it starts, shared by the
 /// window's button (start_install) and the headless `--prepare`: the Command
 /// Line Tools, the port folder (a folder set by hand that cannot be rebuilt
@@ -2957,6 +3060,7 @@ fn install_job() -> Result<InstallJob, InstallRefusal> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    build_env(&mut cmd, given_data().as_deref());
     if let Some(d) = &disc {
         cmd.env("HS_MOUNT", d);
     }
@@ -3006,6 +3110,7 @@ fn start_install(app: AppHandle, state: State<'_, AppState>) -> Result<String, S
     let job = install_job().map_err(InstallRefusal::window_text)?;
     let at = job.at.clone();
     let sink = std::sync::Arc::new(WindowSink { app: app.clone(), event: "rebuild", which: |s| &s.rebuild });
+    let sink = prepare::keep_marker(&at, true, sink)?;
     // the slot is held until the pid is in it: the exit cannot free it first
     let (pid, _) = spawn_install(job, sink)?;
     *slot = Some(pid);
@@ -3057,6 +3162,7 @@ fn pull_sources(app: AppHandle, state: State<'_, AppState>) -> Result<(), String
     if slot.is_some() {
         return Err("a rebuild is running".into());
     }
+    prepare::refuse_while_preparing()?;
     let root = port_root(&load_settings_file()).ok_or("no port folder")?;
     let child = pull_command(&root).spawn().map_err(|e| format!("git: {e}"))?;
     *slot = Some(child.id());
@@ -4316,6 +4422,96 @@ mod tests {
         let none = parse_android_status("deps missing\napk none\nlift missing\ndevice unknown\n");
         assert!(!none.deps && none.apk.is_none() && !none.lift);
         assert_eq!(none.device, "unknown");
+    }
+
+    /// Without RECOMPLAUNCHER_DATA (or with it empty) every path is what it
+    /// was before the launcher knew it.
+    #[test]
+    fn data_folder_not_given_changes_nothing() {
+        assert_eq!(given_data_from(None), None);
+        assert_eq!(given_data_from(Some("".into())), None);
+        let usual = if cfg!(target_os = "macos") {
+            home().join("Library/Application Support/heavenly-sword-recomp")
+        } else if cfg!(windows) {
+            appdata().join("heavenly-sword-recomp")
+        } else {
+            std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share")).join("heavenly-sword-recomp")
+        };
+        assert_eq!(own_data_root(), usual);
+        assert_eq!(default_shader_cache(None), usual.join("shader-cache"));
+        // the search still starts from the repository this build comes from
+        let repo = own_repo().expect("the tests run from the repository");
+        assert!(port_dir_candidates(None).contains(&repo));
+        let mut cmd = Command::new("x");
+        build_env(&mut cmd, None);
+        assert_eq!(cmd.get_envs().count(), 0);
+    }
+
+    /// With it, everything is under that folder and no build elsewhere is
+    /// used. The variable alone decides: nothing here asks for
+    /// RECOMPLAUNCHER=1, which other launchers leave out for the window.
+    #[test]
+    fn data_folder_given_holds_everything() {
+        let d = tmp("given-data");
+        assert_eq!(given_data_from(Some(d.clone().into())), Some(d.clone()));
+        assert!(port_dir_candidates(Some(&d)).is_empty(), "the repository of this build is not offered");
+        touch(&d.join("src/tools/rebuild.sh"));
+        assert_eq!(port_dir_candidates(Some(&d)), [d.join("src")]);
+        assert_eq!(default_shader_cache(Some(&d)), d.join("cache/shader-cache"));
+        // folders picked in the window count only without a given folder, and
+        // so do the extra variables that move what the game writes
+        assert_eq!(folder_setting(" /somewhere/else ", Some(&d)), "");
+        assert_eq!(folder_setting(" /somewhere/else ", None), "/somewhere/else");
+        let extra = Settings { extra_env: "PS3_HDD0_ROOT=/e\nPS3_AA=fxaa\nPS3RECOMP_MSL_CACHE=/e\nPS3RECOMP_MSL_CACHE=0".into(), ..Default::default() };
+        let kept: Vec<String> = extra_vars(&extra, Some(&d)).into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+        assert_eq!(kept, ["PS3_AA=fxaa", "PS3RECOMP_MSL_CACHE=0"]);
+        assert_eq!(extra_vars(&extra, None).len(), 4);
+        let mut cmd = Command::new("x");
+        cmd.env("HS_KEYS", "/e").env("HS_ROOT", "/e").env("HS_BUILD", "/e");
+        build_env(&mut cmd, Some(&d));
+        let env: BTreeMap<_, _> = cmd.get_envs().map(|(k, v)| (s(Path::new(k)), v.map(PathBuf::from))).collect();
+        assert_eq!(env["HS_KEYS"], Some(d.join("keys/self_keys.txt")));
+        assert_eq!(env["PIP_CACHE_DIR"], Some(d.join("cache/pip")));
+        assert_eq!((&env["HS_ROOT"], &env["HS_BUILD"]), (&None, &None));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// The same through the real environment, in a process of its own
+    /// (RECOMPLAUNCHER_DATA set, RECOMPLAUNCHER not): the data folder is
+    /// used, and the app does not count as started by RecompLauncher.
+    #[test]
+    fn data_folder_alone_is_enough() {
+        const CHILD: &str = "HS_TEST_GIVEN_DATA";
+        if let Some(d) = std::env::var_os(CHILD).map(PathBuf::from) {
+            assert_eq!(data_root(), d);
+            assert_eq!(settings_path(), d.join("launcher.json"));
+            assert_eq!(src_dir(), d.join("src"));
+            assert_eq!(play_dir(&Settings::default()), d);
+            // nothing picked, typed or in the environment leads out of it
+            let st = Settings { port_dir: "/e".into(), play_dir: "/e".into(), extra_env: GAME_PLACES.iter().map(|k| format!("{k}=/e\n")).collect(), ..Default::default() };
+            assert_eq!((play_dir(&st), port_root(&st)), (d.clone(), None));
+            assert_eq!(save_locations(&st).port_savedata, d.join("dev_hdd0/home/00000001/savedata"));
+            assert_eq!(shader_cache_dir(&st), Some(d.join("cache/shader-cache")));
+            assert_eq!((keys_path(), toolkit_dir(&src_dir())), (d.join("keys/self_keys.txt"), d.join("src/../ps3recomp-hs")));
+            let run = game_command(&["x".into()], &launch_env(&st, &d.join("vfs"), &play_dir(&st), None, &InputEnv::default()), &d);
+            for (k, v) in run.get_envs().filter(|(k, _)| GAME_PLACES.iter().any(|g| k == g)) {
+                assert!(v.is_none_or(|v| Path::new(v).starts_with(&d)), "{k:?} = {v:?}");
+            }
+            assert!(!prepare::under_recomplauncher());
+            return;
+        }
+        let d = tmp("given-alone");
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::data_folder_alone_is_enough"])
+            .env(CHILD, &d)
+            .env("RECOMPLAUNCHER_DATA", &d)
+            .envs(["HS_KEYS", "HS_ROOT", "PS3RECOMP_DIR", "PS3RECOMP_SPIRV_CACHE"].map(|k| (k, "/e")))
+            .env_remove("RECOMPLAUNCHER")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

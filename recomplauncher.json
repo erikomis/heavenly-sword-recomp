@@ -23,7 +23,8 @@
   "prepare": {
     "program": ["Heavenly Sword Launcher.app/Contents/MacOS/heavenly-sword-launcher"],
     "args": ["--prepare", "--game={input:game}"],
-    "label": "Building the game for your Mac from your disc (the first time takes 30 to 60 minutes and about 6 GB; macOS may ask once to install Apple's Command Line Tools, and missing build tools are installed with Homebrew)"
+    "label": "Building the game for your Mac from your disc (the first time takes 30 to 60 minutes and about 6 GB; macOS may ask once to install Apple's Command Line Tools, and missing build tools are installed with Homebrew)",
+    "done": ["{data}/src/build/BCUS98132/setup.done"]
   },
   "system": {
     "macos": {
@@ -36,7 +37,7 @@
     {
       "id": "main",
       "format": "json",
-      "file": [{ "path": "{home}/Library/Application Support/heavenly-sword-recomp/launcher.json" }]
+      "file": [{ "path": "{data}/launcher.json" }]
     }
   ],
   "groups": [{ "id": "Display" }, { "id": "Picture" }, { "id": "Game and sound" }],
@@ -192,20 +193,21 @@
     }
   ],
   "saves": [
-    "{home}/Library/Application Support/heavenly-sword-recomp/dev_hdd0/home/00000001/savedata",
-    "{home}/Library/Application Support/heavenly-sword-recomp/input.toml",
-    "{home}/Library/Application Support/heavenly-sword-recomp/overlay.ini"
+    "{data}/dev_hdd0/home/00000001/savedata",
+    "{data}/input.toml",
+    "{data}/overlay.ini"
   ],
   "folders": {
-    "saves": [{ "path": "{home}/Library/Application Support/heavenly-sword-recomp/dev_hdd0/home/00000001/savedata" }],
-    "logs": [{ "path": "{home}/Library/Application Support/heavenly-sword-recomp" }],
-    "data": [{ "path": "{home}/Library/Application Support/heavenly-sword-recomp" }],
+    "saves": [{ "path": "{data}/dev_hdd0/home/00000001/savedata" }],
+    "logs": [{ "path": "{data}" }],
+    "data": [{ "path": "{data}" }],
+    "cache": [{ "path": "{data}/cache" }],
     "launcher": [{ "path": "{install}/Heavenly Sword Launcher.app" }]
   },
   "actions": [
     { "id": "saves", "label": "Saves", "help": "Your Heavenly Sword save slots, as the game writes them (BCUS98132...).", "open": "saves" },
     { "id": "logs", "label": "Logs", "help": "last.log (the last session) and install.log (the last setup).", "open": "logs" },
-    { "id": "shaders", "label": "Shader cache", "help": "Shaders the game has built, so later sessions don't stutter. Clearing only helps if the picture looks wrong after an update.", "clear": "data/shader-cache" },
+    { "id": "shaders", "label": "Shader cache", "help": "Shaders the game has built, so later sessions don't stutter. Clearing only helps if the picture looks wrong after an update.", "clear": "cache/shader-cache" },
     { "id": "launcher", "label": "Heavenly Sword Launcher", "help": "The port's own window, with every other setting (if it only shows up in Finder, double-click it).", "open": "launcher" }
   ],
   "exit_codes": {

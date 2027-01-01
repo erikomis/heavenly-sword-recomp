@@ -7,7 +7,9 @@
 //!   remembered as the disc, Apple's Command Line Tools, Homebrew's build
 //!   tools (the window's Install the build tools), the install's own
 //!   checkout of the sources pulled, then the install itself (the sources,
-//!   tools/install.sh: setup, stage, decrypt, analyse, lift, spu, build). It
+//!   tools/install.sh: setup, stage, decrypt, analyse, lift, spu, build).
+//!   When the sources it built last are still the newest, it says "Already
+//!   built" and builds nothing (DONE_MARKER). It
 //!   prints `progress <0..1> <text>` lines whose fraction never goes back,
 //!   the scripts' output as plain lines, and exits with one of the codes in
 //!   `Exit`, 0 only when the game's build is there afterwards.
@@ -465,6 +467,123 @@ const PULL_AT: f64 = 0.09;
 const INSTALL_FROM: f64 = 0.10;
 const INSTALL_TO: f64 = 0.99;
 
+/// Where the bar stays while a finished build is only being checked:
+/// RecompLauncher takes a second number between 0 and 1 for a build and
+/// opens its progress window.
+const CHECK_AT: f64 = 0.01;
+
+/// Says which commit the build beside it was made from. Written once an
+/// install finished, taken away before the next one starts, so a build cut
+/// short never has it (recomplauncher.json's prepare.done names it). It is in
+/// the build's folder: without the build there is no marker either.
+const DONE_MARKER: &str = "setup.done";
+
+fn done_marker(root: &Path) -> PathBuf {
+    root.join(BUILD_DIR).join(DONE_MARKER)
+}
+
+/// Whether `root` has a finished build of exactly the commit `head`.
+fn built_from(root: &Path, head: &str) -> bool {
+    !head.is_empty() && resolve_builds(root).ok && fs::read_to_string(done_marker(root)).is_ok_and(|v| v.trim() == head)
+}
+
+/// Whether `root` has a finished build, of any commit.
+fn has_finished_build(root: &Path) -> bool {
+    resolve_builds(root).ok && done_marker(root).is_file()
+}
+
+fn clear_done(root: &Path) -> Result<(), String> {
+    let p = done_marker(root);
+    match fs::remove_file(&p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", p.display())),
+        _ => Ok(()),
+    }
+}
+
+fn write_done(root: &Path, head: &str) -> Result<(), String> {
+    let p = done_marker(root);
+    fs::write(&p, format!("{head}\n")).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// RecompLauncher can move the game's folder. CMake keeps full paths, and a
+/// configured build folder that was moved refuses every build after that, so
+/// its configuration goes and tools/rebuild.sh configures again. Every file is
+/// compiled again then. A folder only written another way (a link) stays.
+fn forget_moved_build(root: &Path) -> Result<(), String> {
+    let build = root.join(BUILD_DIR);
+    let cache = build.join("CMakeCache.txt");
+    let Ok(text) = fs::read(&cache) else { return Ok(()) };
+    let text = String::from_utf8_lossy(&text);
+    let Some(home) = text.lines().find_map(|l| l.strip_prefix("CMAKE_HOME_DIRECTORY:INTERNAL=")) else { return Ok(()) };
+    if same_dir(Path::new(home), &root.join("port")) {
+        return Ok(());
+    }
+    // the cache last: it is what tells a moved build, should this be cut short
+    for p in [build.join("build.ninja"), cache] {
+        match fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", p.display())),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The window's Install and Rebuild on the build RecompLauncher plays (the
+/// sources in the data folder it gives): the marker goes before they start
+/// and is back once they ended well, with the commit that is built then; a
+/// rebuild of some steps only (`full` false) puts back the one it found. A
+/// setup started meanwhile is refused (prepare.lock). Any other build only
+/// loses a marker it has.
+pub(crate) fn keep_marker(root: &Path, full: bool, sink: Arc<dyn OutputSink>) -> Result<Arc<dyn OutputSink>, String> {
+    keep_marker_in(given_data().as_deref(), root, full, sink)
+}
+
+fn keep_marker_in(given: Option<&Path>, root: &Path, full: bool, sink: Arc<dyn OutputSink>) -> Result<Arc<dyn OutputSink>, String> {
+    let Some(data) = given.filter(|d| root == d.join("src") || same_dir(root, &d.join("src"))) else {
+        clear_done(root)?;
+        return Ok(sink);
+    };
+    let lock = take_lock(data)?.ok_or(PREPARING)?;
+    let before = fs::read_to_string(done_marker(root)).ok().map(|v| v.trim().to_string());
+    forget_moved_build(root)?;
+    clear_done(root)?;
+    Ok(Arc::new(MarkedSink { sink, root: root.to_path_buf(), full, before, lock: Mutex::new(Some(lock)) }))
+}
+
+const PREPARING: &str = "another setup of the game is running: wait for it to finish";
+
+/// The window's Get the new sources waits for a setup RecompLauncher runs.
+pub(crate) fn refuse_while_preparing() -> Result<(), String> {
+    match given_data() {
+        Some(d) => take_lock(&d)?.map(drop).ok_or(PREPARING.into()),
+        None => Ok(()),
+    }
+}
+
+/// keep_marker's sink: everything goes on to `sink`, the marker first.
+struct MarkedSink {
+    sink: Arc<dyn OutputSink>,
+    root: PathBuf,
+    full: bool,
+    before: Option<String>,
+    lock: Mutex<Option<fs::File>>,
+}
+
+impl OutputSink for MarkedSink {
+    fn line(&self, line: &str) {
+        self.sink.line(line);
+    }
+    fn exit(&self, code: i32) {
+        let commit = if self.full { Some(update::head(&self.root)) } else { self.before.clone() };
+        if let Some(c) = commit.filter(|c| code == 0 && !c.is_empty() && resolve_builds(&self.root).ok) {
+            // not written: RecompLauncher sets the game up once more
+            let _ = write_done(&self.root, &c);
+        }
+        self.lock.lock().unwrap().take();
+        self.sink.exit(code);
+    }
+}
+
 /// The whole bar, for the install's own share done.
 pub fn install_overall(fraction: f64) -> f64 {
     INSTALL_FROM + (INSTALL_TO - INSTALL_FROM) * fraction.clamp(0.0, 1.0)
@@ -819,7 +938,10 @@ pub fn prepare_main(game: Option<&Path>) -> i32 {
 /// log lines on stdout; never opens a window.
 pub fn run_prepare(game: Option<&Path>) -> Exit {
     let mut rep = Reporter::default();
-    rep.say(0.0, "Checking your copy of the game");
+    // the bar moves only once there is something to install or build
+    let checking = has_finished_build(&src_dir());
+    let at = |f: f64| if checking { CHECK_AT } else { f };
+    rep.say(at(0.0), "Checking your copy of the game");
     if !cfg!(target_os = "macos") || !host_supported() {
         rep.fail("This port builds and runs on a Mac (Apple silicon) only.");
         return Exit::NeedsPlayer;
@@ -862,7 +984,7 @@ pub fn run_prepare(game: Option<&Path>) -> Exit {
 
     // the disc, remembered as the launcher's own (Game > Disc)
     if let GameCopy::Image(img) = &copy {
-        rep.say(0.01, "Mounting your disc image");
+        rep.say(at(0.01), "Mounting your disc image");
         if let Err(e) = attach_image(img) {
             rep.fail(&format!("Your disc image wouldn't mount: {e}"));
             return Exit::Copy;
@@ -877,7 +999,7 @@ pub fn run_prepare(game: Option<&Path>) -> Exit {
     }
 
     // Apple's Command Line Tools: their installer needs the player
-    rep.say(0.02, "Checking Apple's Command Line Tools");
+    rep.say(at(0.02), "Checking Apple's Command Line Tools");
     if !clt_installed() {
         let opened = open_clt_installer().is_ok();
         rep.fail(if opened {
@@ -889,7 +1011,7 @@ pub fn run_prepare(game: Option<&Path>) -> Exit {
     }
 
     // Homebrew's build tools (the window's Install the build tools)
-    rep.say(DEPS_FROM, "Checking the build tools (Homebrew)");
+    rep.say(at(DEPS_FROM), "Checking the build tools (Homebrew)");
     let Some(brew) = find_brew() else {
         rep.fail(if intel_brew_only() { INTEL_BREW } else { "Homebrew is needed for the build tools: install it from brew.sh, then set the game up again." });
         return Exit::NeedsPlayer;
@@ -915,10 +1037,17 @@ pub fn run_prepare(game: Option<&Path>) -> Exit {
         if src.git && !src.upstream.is_empty() && src.dirty == 0 {
             say(&format!("$ git -C {} pull --ff-only", root.display()));
             let cmd = pull_command(&root);
-            let (r, end) = run_child(|sink| spawn_streamed(cmd, sink), Bar::Timed { from: PULL_AT, to: PULL_AT, text: "Getting the newest sources" }, rep);
+            let (r, end) = run_child(|sink| spawn_streamed(cmd, sink), Bar::Timed { from: at(PULL_AT), to: at(PULL_AT), text: "Getting the newest sources" }, rep);
             rep = r;
             if end.code != 0 {
-                say("Couldn't get the newest sources (no connection?): building the ones already here.");
+                say("Couldn't get the newest sources (no connection?): using the ones already here.");
+            }
+            // still the sources the last build was made from: a new release
+            // of the app alone needs no new build
+            if built_from(&root, &update::head(&root)) {
+                let l = rep.force(1.0, "Already built");
+                say(&l);
+                return Exit::Ok;
             }
         }
     }
@@ -940,17 +1069,26 @@ pub fn run_prepare(game: Option<&Path>) -> Exit {
             return Exit::Failed;
         }
     };
-    let at = job.at.clone();
+    let root = job.at.clone();
+    let moved = if given_data().is_some() { forget_moved_build(&root) } else { Ok(()) };
+    if let Err(e) = moved.and_then(|_| clear_done(&root)) {
+        rep.fail(&format!("Couldn't write in the build's folder: {e}"));
+        return Exit::Failed;
+    }
     let (mut rep, end) = run_child(|sink| spawn_install(job, sink).map(|(_, t)| t), Bar::Install(StepTracker::default()), rep);
     if end.code != 0 {
         rep.fail(&end.why);
         say(&format!("The install's log: {}", install_log_path().display()));
         return classify(end.stage, &end.tail);
     }
-    let b = resolve_builds(&at);
+    let b = resolve_builds(&root);
     if !b.ok {
         rep.fail(&format!("The build ended, but {} is missing.", b.missing.join(", ")));
         return Exit::Build;
+    }
+    if let Err(e) = write_done(&root, &update::head(&root)) {
+        rep.fail(&format!("Couldn't write in the build's folder: {e}"));
+        return Exit::Failed;
     }
     let l = rep.force(1.0, "Ready to play");
     say(&l);
@@ -1111,11 +1249,18 @@ mod tests {
         assert!(input["label"].as_str().unwrap().contains(TITLE_ID));
         let kinds: Vec<_> = input["formats"].as_array().unwrap().iter().map(|f| f["type"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["folder", "file"]);
-        // the folders are the launcher's data folder (data_root on macOS)
-        let data = "{home}/Library/Application Support/heavenly-sword-recomp";
+        // the folders are the launcher's data folder (data_root with
+        // RECOMPLAUNCHER_DATA, which is {data})
+        let data = "{data}";
         assert_eq!(p["config"][0]["file"][0]["path"].as_str(), Some(format!("{data}/launcher.json").as_str()));
         assert_eq!(p["folders"]["logs"][0]["path"].as_str(), Some(data));
         assert_eq!(p["folders"]["saves"][0]["path"].as_str(), Some(format!("{data}/dev_hdd0/home/{}/savedata", saves::PORT_USER).as_str()));
+        let shaders = default_shader_cache(Some(Path::new(data)));
+        let clear = p["actions"].as_array().unwrap().iter().find(|a| a["id"] == "shaders").unwrap()["clear"].as_str().unwrap();
+        let (folder, sub) = clear.split_once('/').unwrap();
+        assert_eq!(Path::new(p["folders"][folder][0]["path"].as_str().unwrap()).join(sub), shaders);
+        // done is the marker, in the build folder of the install's own sources
+        assert_eq!(p["prepare"]["done"], serde_json::json!([format!("{data}/src/build/{TITLE_ID}/{DONE_MARKER}")]));
         assert!(game_pattern().contains("build/BCUS98132/HeavenlySwordRecomp"));
     }
 
@@ -1311,6 +1456,141 @@ mod tests {
             s3.feed(l, 0.0);
         }
         assert_eq!(s3.stage(), None);
+    }
+
+    /// The marker is there only for a finished build, and only the commit it
+    /// was built from counts as already built.
+    #[test]
+    fn done_marker_follows_the_build() {
+        let d = tmp("done");
+        let build = d.join(BUILD_DIR);
+        fs::create_dir_all(&build).unwrap();
+        fs::create_dir_all(d.join("game")).unwrap();
+        assert!(!built_from(&d, "abc") && !has_finished_build(&d));
+        clear_done(&d).expect("nothing to take away is fine");
+        fs::write(build.join(GAME_EXE), "x").unwrap();
+        fs::write(d.join("game/EBOOT.elf"), "x").unwrap();
+        assert!(!built_from(&d, "abc") && !has_finished_build(&d), "a build from before the marker is gone through once");
+        write_done(&d, "abc").unwrap();
+        assert!(built_from(&d, "abc") && has_finished_build(&d));
+        assert!(!built_from(&d, "abd"), "newer sources are built");
+        assert!(!built_from(&d, ""), "sources whose commit can't be read are built");
+        fs::remove_file(d.join("game/EBOOT.elf")).unwrap();
+        assert!(!built_from(&d, "abc") && !has_finished_build(&d));
+        fs::write(d.join("game/EBOOT.elf"), "x").unwrap();
+        clear_done(&d).unwrap();
+        assert!(!built_from(&d, "abc") && !has_finished_build(&d), "a build cut short never looks finished");
+        write_done(&d, "").unwrap();
+        assert!(!built_from(&d, ""));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A configured build that was moved is configured again; one where it
+    /// was, also through a link, keeps its configuration.
+    #[test]
+    fn moved_build_is_configured_again() {
+        let d = tmp("moved");
+        let old = d.join("old library/src");
+        let configured = |root: &Path| root.join(BUILD_DIR).join("CMakeCache.txt").exists() || root.join(BUILD_DIR).join("build.ninja").exists();
+        fs::create_dir_all(old.join(BUILD_DIR)).unwrap();
+        fs::create_dir_all(old.join("port")).unwrap();
+        forget_moved_build(&old).expect("never configured is fine");
+        fs::write(old.join(BUILD_DIR).join("build.ninja"), "x").unwrap();
+        fs::write(old.join(BUILD_DIR).join(GAME_EXE), "x").unwrap();
+        fs::write(old.join(BUILD_DIR).join("CMakeCache.txt"), format!("A:PATH=x\nCMAKE_HOME_DIRECTORY:INTERNAL={}\nB:PATH=y\n", s(&old.join("port")))).unwrap();
+        forget_moved_build(&old).unwrap();
+        assert!(configured(&old));
+        #[cfg(unix)]
+        {
+            let link = d.join("link");
+            std::os::unix::fs::symlink(d.join("old library"), &link).unwrap();
+            forget_moved_build(&link.join("src")).unwrap();
+            assert!(configured(&old), "the same folder through a link");
+        }
+        let new = d.join("new library/src");
+        fs::create_dir_all(d.join("new library")).unwrap();
+        fs::rename(&old, &new).unwrap();
+        // a folder at the old place is another one
+        fs::create_dir_all(old.join("port")).unwrap();
+        forget_moved_build(&new).unwrap();
+        assert!(!new.join(BUILD_DIR).join("CMakeCache.txt").exists() && !new.join(BUILD_DIR).join("build.ninja").exists());
+        assert!(new.join(BUILD_DIR).join(GAME_EXE).exists(), "the game stays");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The window's Install and Rebuild take the marker away and bring it back
+    /// only after a good end, and keep a setup out meanwhile.
+    #[test]
+    fn window_builds_keep_the_marker() {
+        struct Exits(Mutex<Vec<i32>>);
+        impl OutputSink for Exits {
+            fn line(&self, _: &str) {}
+            fn exit(&self, code: i32) {
+                self.0.lock().unwrap().push(code);
+            }
+        }
+        let d = tmp("window-marker");
+        let root = d.join("src");
+        fs::create_dir_all(root.join(BUILD_DIR)).unwrap();
+        fs::create_dir_all(root.join("game")).unwrap();
+        fs::write(root.join(BUILD_DIR).join(GAME_EXE), "x").unwrap();
+        fs::write(root.join("game/EBOOT.elf"), "x").unwrap();
+        let exits = Arc::new(Exits(Mutex::new(Vec::new())));
+        let read = || fs::read_to_string(done_marker(&root)).ok();
+
+        // some steps only: the commit it had comes back, after a good end
+        write_done(&root, "abc").unwrap();
+        let s = keep_marker_in(Some(&d), &root, false, exits.clone()).unwrap();
+        assert_eq!(read(), None);
+        assert!(take_lock(&d).unwrap().is_none(), "a setup waits");
+        assert!(keep_marker_in(Some(&d), &root, true, exits.clone()).is_err());
+        s.exit(0);
+        assert_eq!(read().as_deref(), Some("abc\n"));
+        assert!(take_lock(&d).unwrap().is_some());
+
+        // stopped or failed: no marker
+        keep_marker_in(Some(&d), &root, false, exits.clone()).unwrap().exit(-1);
+        assert_eq!(read(), None);
+        // and some steps alone don't make a build finished that wasn't
+        keep_marker_in(Some(&d), &root, false, exits.clone()).unwrap().exit(0);
+        assert_eq!(read(), None);
+
+        // a build that was moved is configured again
+        let cache = root.join(BUILD_DIR).join("CMakeCache.txt");
+        fs::create_dir_all(root.join(BUILD_DIR)).unwrap();
+        fs::write(&cache, "CMAKE_HOME_DIRECTORY:INTERNAL=/old/src/port\n").unwrap();
+
+        // everything: the commit checked out
+        let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&root).args(args).output().unwrap().status.success(), "{args:?}");
+        git(&["init", "-q"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "one"]);
+        keep_marker_in(Some(&d), &root, true, exits.clone()).unwrap().exit(0);
+        assert!(!cache.exists());
+        assert!(built_from(&root, &update::head(&root)));
+
+        // no data folder given: nothing is written, a marker left there goes
+        fs::write(&cache, "CMAKE_HOME_DIRECTORY:INTERNAL=/old/src/port\n").unwrap();
+        keep_marker_in(None, &root, true, exits.clone()).unwrap().exit(0);
+        assert!(cache.exists());
+        assert_eq!(read(), None);
+        assert_eq!(*exits.0.lock().unwrap(), [0, -1, 0, 0, 0]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// While a finished build is checked the bar prints one number between 0
+    /// and 1, then 1: RecompLauncher opens no window for that.
+    #[test]
+    fn checking_stays_on_one_number() {
+        let mut rep = Reporter::default();
+        let mut lines: Vec<String> = ["Checking your copy of the game", "Mounting your disc image", "Checking the build tools (Homebrew)"].iter().filter_map(|t| rep.update(CHECK_AT, t)).collect();
+        let pull = Bar::Timed { from: CHECK_AT, to: CHECK_AT, text: "Getting the newest sources" };
+        for t in [0.0, 5.0, 300.0] {
+            let (f, text) = pull.at(t);
+            lines.extend(rep.update(f, text));
+        }
+        assert_eq!(lines.len(), 4);
+        assert!(lines.iter().all(|l| l.starts_with("progress 0.010 ")), "{lines:?}");
+        assert_eq!(rep.force(1.0, "Already built"), "progress 1.000 Already built");
     }
 
     #[test]

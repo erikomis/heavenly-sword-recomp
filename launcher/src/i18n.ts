@@ -211,6 +211,7 @@ const en = {
   "settings.quietLogHint": "Keeps the runtime's per-event lines out of last.log (PS3_VERBOSE=0). Debug mode turns them back on.",
   "settings.extraEnv": "Extra variables",
   "settings.extraEnvHint": "KEY=VALUE, one per line ('#' starts a comment). They are passed last, so they win over every setting. The README's environment table lists them.",
+  "settings.extraEnvGiven": "RecompLauncher keeps this game in its own folder, so variables that move its saves, settings or caches are left out.",
   "settings.preview": "Equivalent command",
   "settings.resetTitle": "Restore",
   "settings.resetHint": "Every option back to its default. The port folder, the disc and the play folder stay.",
@@ -245,6 +246,7 @@ const en = {
   "disc.autoMountHint": "When the disc is not mounted, Play attaches the remembered image first (hdiutil, read-only).",
 
   "play.lead": "Saves, the game's HDD data and last.log. Empty: ~/Library/Application Support/heavenly-sword-recomp. dev_hdd0 and dev_hdd1 inside it become the PS3's hard drives. To share saves with tools/run.sh, choose the repository's rpcs3 folder.",
+  "play.given": "Saves, the game's HDD data and last.log. RecompLauncher keeps them in this game's own folder. A play folder chosen before is not used.",
 
   "saves.title": "Saves",
   "saves.refresh": "Refresh",
@@ -445,6 +447,7 @@ const en = {
   "port.title": "The port folder",
   "port.lead": "The checkout whose build Play runs: build/BCUS98132/HeavenlySwordRecomp with game/EBOOT.elf. That is your heavenly-sword-recomp clone after tools/rebuild.sh (Install the game makes one of its own).",
   "port.auto": "Found on its own",
+  "port.given": "RecompLauncher keeps this game in its own folder, so the app uses the sources in there. A port folder chosen before is not used.",
   "port.autoFound": "Found:",
   "port.find": "Search",
   "port.searching": "searching…",
@@ -855,6 +858,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "settings.quietLogHint": "Deixa as linhas de cada evento do runtime fora do last.log (PS3_VERBOSE=0). O modo de depuração as liga de novo.",
   "settings.extraEnv": "Variáveis extras",
   "settings.extraEnvHint": "CHAVE=VALOR, uma por linha ('#' começa um comentário). Entram por último, então valem mais que qualquer ajuste. A tabela de ambiente do README lista todas.",
+  "settings.extraEnvGiven": "O RecompLauncher guarda este jogo na pasta dele, então variáveis que mudam o lugar dos saves, ajustes ou caches ficam de fora.",
   "settings.preview": "Comando equivalente",
   "settings.resetTitle": "Restaurar",
   "settings.resetHint": "Todas as opções de volta ao padrão. A pasta do port, o disco e a pasta de jogo ficam.",
@@ -889,6 +893,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "disc.autoMountHint": "Quando o disco não está montado, o Jogar monta a imagem lembrada antes (hdiutil, só leitura).",
 
   "play.lead": "Saves, os dados de HDD do jogo e o last.log. Vazio: ~/Library/Application Support/heavenly-sword-recomp. dev_hdd0 e dev_hdd1 dentro dela viram os HDs do PS3. Para dividir os saves com o tools/run.sh, escolha a pasta rpcs3 do repositório.",
+  "play.given": "Saves, os dados de HDD do jogo e o last.log. O RecompLauncher guarda tudo na pasta deste jogo. Uma pasta de jogo escolhida antes não é usada.",
 
   "saves.title": "Saves",
   "saves.refresh": "Atualizar",
@@ -1088,6 +1093,7 @@ const ptBR: Partial<Record<Key, string>> = {
   "port.title": "A pasta do port",
   "port.lead": "O checkout cujo build o Jogar roda: build/BCUS98132/HeavenlySwordRecomp com game/EBOOT.elf. É o seu clone do heavenly-sword-recomp depois do tools/rebuild.sh (o Instalar o jogo faz um próprio).",
   "port.auto": "Encontrada sozinha",
+  "port.given": "O RecompLauncher guarda este jogo na pasta dele, então o app usa o código que está lá. Uma pasta do port escolhida antes não é usada.",
   "port.autoFound": "Encontrada:",
   "port.find": "Procurar",
   "port.searching": "procurando…",

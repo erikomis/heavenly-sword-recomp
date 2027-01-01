@@ -475,8 +475,10 @@
 
         <section class="section">
           <h2 data-i18n="sec.play">Pasta de jogo</h2>
-          <p class="hint" data-i18n="play.lead"></p>
-          <div class="field" style="margin-top: 10px">
+          <p id="play-lead" class="hint" data-i18n="play.lead"></p>
+          <p id="play-given" class="hint hidden" data-i18n="play.given"></p>
+          <div id="play-at" class="summary hidden"></div>
+          <div id="play-pick" class="field" style="margin-top: 10px">
             <input id="play-dir" type="text" spellcheck="false" />
             <div class="buttons"><button id="pick-play-dir" data-i18n="ui.pick">Escolher…</button><button id="open-play-dir" class="link" data-i18n="ui.show">Mostrar</button></div>
           </div>
@@ -725,7 +727,8 @@
               <span id="port-summary" class="pill"></span>
             </div>
             <p class="hint" data-i18n="port.lead"></p>
-            <div class="field" style="margin-top: 10px">
+            <p id="port-given" class="hint hidden" data-i18n="port.given"></p>
+            <div id="port-pick" class="field" style="margin-top: 10px">
               <input id="port-dir" type="text" spellcheck="false" data-i18n-placeholder="port.auto" />
               <div class="buttons"><button id="pick-port-dir" data-i18n="ui.pick">Escolher…</button><button id="find-port-dirs" data-i18n="port.find">Procurar</button></div>
             </div>
@@ -866,6 +869,7 @@
             <h2 data-i18n="settings.extraEnv">Variáveis extras</h2>
             <textarea id="extra-env" rows="5" spellcheck="false"></textarea>
             <p class="hint" data-i18n="settings.extraEnvHint"></p>
+            <p id="extra-given" class="hint hidden" data-i18n="settings.extraEnvGiven"></p>
           </section>
           <section class="section">
             <label class="opt">

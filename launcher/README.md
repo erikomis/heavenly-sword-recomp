@@ -212,6 +212,12 @@ launcher (Rust, src-tauri/src/lib.rs)
   the default play folder and the disc keys `tools/setup.sh` writes
   (`keys/`). `tools/run.sh` keeps its saves in the repository's `rpcs3/`
   folder instead: choose that folder as the play folder to share them.
+- With `RECOMPLAUNCHER_DATA` set (RecompLauncher does), all of this lives in
+  that folder instead, sources and build included, and only the sources in it
+  are used. What can be made again goes to its `cache/` (the shader cache,
+  pip's downloads). The window opened from the game's page in RecompLauncher
+  gets no variable: it uses the same folder, `recompdata` beside the `.app`,
+  when `recomplauncher.json` is there too. Otherwise nothing changes.
 
 ## Saves
 
